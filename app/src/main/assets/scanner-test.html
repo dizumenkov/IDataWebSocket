@@ -17,6 +17,10 @@
 <div class="buttons"><button class="primary" id="connect">Подключиться</button><button id="disconnect" disabled>Отключиться</button></div>
 <p class="muted">Можно открыть несколько вкладок. Сканы получает только видимая страница с фокусом (не требуется фокус в поле ввода). Скрытая вкладка остаётся подключённой, но не получает сканы. При возвращении связь и подписка восстанавливаются автоматически. Авторизация не требуется.</p><div id="notice" role="alert"></div>
 </section>
+<section aria-labelledby="services-title"><h2 id="services-title">Доступные способы сканирования</h2>
+<div class="status" id="servicesStatus" role="status">Нет связи с сервисом</div>
+<div class="buttons"><button id="servicesRefresh" disabled>Обновить доступность</button></div>
+<p class="muted">Аппаратный приём означает готовность BroadcastReceiver, а не обнаружение физического сканера. Камера может требовать разрешения и ручного открытия.</p></section>
 <section aria-labelledby="camera-title"><h2 id="camera-title">Сканирование обычной камерой</h2>
 <div class="status" id="cameraStatus" role="status">Ожидание активной подписки</div>
 <div class="buttons"><button class="primary" id="cameraRequest" disabled>Сканировать камерой</button><a id="cameraLaunch" class="camera-link" hidden>Открыть камеру</a><button id="cameraCancel" disabled>Отменить запрос</button></div>
@@ -35,6 +39,7 @@ let socket = null, desired = false, serverReady = false;
 let retryTimer = null, readyTimer = null, heartbeatTimer = null, attempt = 0;
 let suspended = false, presenceSent = null, subscribed = false, tabCount = 0;
 const HEARTBEAT_MS = 2000;
+let servicesQuery = false, servicesId = null, servicesTimer = null;
 let cameraSupported = false, cameraId = null, cameraPhase = '', cameraMessage = '', cameraAutoLaunching = false;
 const cameraKey = 'myasko.camera.pending.v1';
 const cameraIdValid = id => typeof id === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(id);
@@ -42,6 +47,39 @@ try {
   const saved = sessionStorage.getItem(cameraKey);
   if (cameraIdValid(saved)) cameraId = saved;
 } catch (_) {} // in-memory fallback while the document lives
+function finishServices(message) {
+  clearTimeout(servicesTimer); servicesTimer = null; servicesId = null;
+  $('servicesStatus').textContent = message;
+  $('servicesRefresh').disabled = !servicesQuery;
+}
+function resetServices() {
+  servicesQuery = false;
+  finishServices('Нет связи с сервисом');
+}
+function requestServices() {
+  const ws = socket;
+  if (!serverReady || !servicesQuery || servicesId || !ws || ws.readyState !== WebSocket.OPEN) return;
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  servicesId = Array.from(bytes, x => x.toString(16).padStart(2, '0')).join('');
+  $('servicesStatus').textContent = 'Проверка доступных способов…';
+  $('servicesRefresh').disabled = true;
+  servicesTimer = setTimeout(() => finishServices('Сервис не ответил на запрос. Повторите проверку.'), 5000);
+  try { ws.send(JSON.stringify({type:'services_get', requestId:servicesId})); }
+  catch (_) { ws.close(); }
+}
+function handleServices(msg) {
+  if (!servicesId || msg.requestId !== servicesId) return;
+  if (![msg.hardwareScan, msg.cameraScan, msg.cameraPermissionGranted, msg.cameraAutoLaunch]
+      .every(v => typeof v === 'boolean')) {
+    finishServices('Некорректный ответ сервиса'); return;
+  }
+  const hardware = msg.hardwareScan ? 'приём готов' : 'недоступен';
+  const camera = !msg.cameraScan ? 'недоступна' :
+    (msg.cameraAutoLaunch ? 'автооткрытие подготовлено' :
+      (msg.cameraPermissionGranted ? 'ручное открытие' : 'требуется разрешение CAMERA'));
+  finishServices('Аппаратный скан: ' + hardware + ' · Камера: ' + camera);
+}
 function rememberCamera(id) {
   cameraId = id;
   try { if (id) sessionStorage.setItem(cameraKey,id); else sessionStorage.removeItem(cameraKey); } catch (_) {}
@@ -208,7 +246,7 @@ function scheduleReconnect() {
 }
 function connect() {
   if (!desired || socket || suspended || document.visibilityState !== 'visible') return;
-  serverReady = false; subscribed = false; presenceSent = null; cameraSupported = false; cameraControls();
+  serverReady = false; subscribed = false; presenceSent = null; cameraSupported = false; cameraControls(); resetServices();
   setStatus('Подключение…');
   let ws;
   try { ws = new WebSocket(activeUrl); }
@@ -226,10 +264,15 @@ function connect() {
     if (msg && msg.type === 'ready') {
       if (msg.protocol !== 2) {
         setNotice('Несовместимая версия протокола. Обновите Android-приложение и HTML до версии 3.0.');
-        desired = false; clearTimers(); socket = null; ws.close(); controls(); setStatus('Несовместимый сервер', 'error'); return;
+        desired = false; clearTimers(); resetServices(); socket = null; ws.close(); controls(); setStatus('Несовместимый сервер', 'error'); return;
       }
       serverReady = true; cameraSupported = msg.cameraScan === true; attempt = 0; clearTimeout(readyTimer); readyTimer = null;
+      servicesQuery = msg.servicesQuery === true;
       setNotice(''); syncPresence(true);
+      if (servicesQuery) requestServices();
+      else finishServices('Сервер не поддерживает запрос доступности. Обновите МясКо Scan.');
+    } else if (serverReady && msg && msg.type === 'services') {
+      handleServices(msg);
     } else if (serverReady && msg && msg.type === 'subscription') {
       subscribed = msg.active === true && presenceSent === true && isActivePage();
       presenceStatus(); if (subscribed) pollCamera();
@@ -245,7 +288,7 @@ function connect() {
   ws.onerror = () => { if (socket === ws) setNotice('Проверьте, что сервис запущен, Chrome имеет доступ к локальному устройству.'); };
   ws.onclose = event => {
     if (socket !== ws) return;
-    socket = null; serverReady = false; subscribed = false; presenceSent = null; cameraSupported = false; cameraControls();
+    socket = null; serverReady = false; subscribed = false; presenceSent = null; cameraSupported = false; cameraControls(); resetServices();
     clearTimeout(readyTimer); readyTimer = null; clearHeartbeat();
     if (!desired) return;
     if (event.code === 1008) {
@@ -259,7 +302,7 @@ function closeTransport() {
   if (ws && serverReady && presenceSent === true && ws.readyState === WebSocket.OPEN) {
     try { ws.send(JSON.stringify({type:'presence', active:false})); } catch (e) {}
   }
-  socket = null; serverReady = false; subscribed = false; presenceSent = null; cameraSupported = false; cameraControls();
+  socket = null; serverReady = false; subscribed = false; presenceSent = null; cameraSupported = false; cameraControls(); resetServices();
   if (ws) ws.close();
 }
 function stop() {
@@ -277,6 +320,7 @@ function start() {
   }
   activeUrl = parsed.href; attempt = 0; desired = true; setNotice(''); controls(); connect();
 }
+$('servicesRefresh').onclick = requestServices;
 $('cameraRequest').onclick = startCamera;
 $('cameraCancel').onclick = () => sendCamera('camera_cancel');
 $('connect').onclick = start;

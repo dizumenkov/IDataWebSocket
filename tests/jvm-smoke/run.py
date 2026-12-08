@@ -33,10 +33,32 @@ async def ack(ws, id):
 
 async def test(proc):
     async with connect(URL, origin='https://any.example') as a, connect(URL) as b, connect(URL) as c:
-        for ws in (a,b,c): await expect(ws,'ready',protocol=2)
+        for ws in (a,b,c): await expect(ws,'ready',protocol=2,servicesQuery=True)
+        async def services(ws, request_id, **fields):
+            await ws.send(json.dumps({'type':'services_get','requestId':request_id}))
+            await expect(ws,'services',requestId=request_id,hardwareScan=True,**fields)
+        def capabilities(camera, permission, auto):
+            proc.stdin.write(f'capabilities {str(camera).lower()} {str(permission).lower()} {str(auto).lower()}\n')
+            proc.stdin.flush()
+            assert proc.stdout.readline().strip() == 'CAPABILITIES'
+        # Discovery works before presence; only requesting socket receives the answer.
+        await services(b,'services_query_01',cameraScan=True,cameraPermissionGranted=True,cameraAutoLaunch=True)
+        await silent(a); await silent(b); await silent(c)
+        capabilities(True,False,True)
+        await services(b,'services_query_02',cameraScan=True,cameraPermissionGranted=False,cameraAutoLaunch=False)
+        capabilities(False,False,False)
+        await services(c,'services_query_03',cameraScan=False,cameraPermissionGranted=False,cameraAutoLaunch=False)
+        capabilities(True,True,True)
+        # Invalid correlation IDs follow the normal protocol-error contract.
+        async with connect(URL) as invalid:
+            await expect(invalid,'ready',servicesQuery=True)
+            await invalid.send(json.dumps({'type':'services_get','requestId':'bad'}))
+            await invalid.wait_closed()
+            assert invalid.close_code == 1008
         await silent(a); await silent(b); await silent(c)
         await presence(a,True); await expect(a,'subscription',active=True)
         await expect(a,'barcode',id='one')
+        await services(b,'services_query_04',cameraScan=True,cameraPermissionGranted=True,cameraAutoLaunch=True)
         await presence(b,False); await silent(b); await silent(c)
         await ack(b,'one'); await ack(a,'wrong'); await silent(a)
         # New tab gets unacknowledged head; no rejection of second connection.

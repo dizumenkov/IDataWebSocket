@@ -1,6 +1,6 @@
 # МясКо Scan — полный промпт по итоговому решению
 
-**Базовая версия:** приложение 3.4, `versionCode = 7`, WebSocket protocol 2.
+**Базовая версия:** приложение 3.4, `versionCode = 7`, WebSocket protocol 2. **Текущая версия 3.5 (`versionCode = 8`)** добавляет запрос доступных способов сканирования; см. раздел 7.1.
 
 **Редакция документа:** 8 декабря 2026 года.
 
@@ -10,7 +10,7 @@
 
 Скопируйте текст от заголовка «Начало промпта» до отметки «Конец промпта» вместе со всеми примерами. Если дорабатывается существующее приложение, приложите исходники `idata-websocket` и [спецификацию интеграции](myasko-scan-integration.md). Конкретную новую задачу допишите после промпта: зафиксированные здесь свойства служат базой, а не предложением переписать готовый проект.
 
-Документ описывает реализованный контракт версии 3.4. Критерии приёмки ниже — требования к проверке, а не утверждение, что каждый сценарий уже испытан на устройстве. Добавление этого документа не меняет Kotlin/JavaScript, версию приложения или формат обмена.
+Документ описывает базовый контракт версии 3.4 и расширение 3.5. Критерии приёмки ниже — требования к проверке, а не утверждение, что каждый сценарий уже испытан на устройстве.
 
 ---
 
@@ -70,7 +70,7 @@
 | `app/src/main/assets/scanner-test.html` | Автономная тестовая страница без CDN и внешних скриптов |
 | `examples/myasko-scan.js` | Повторно используемый ES-модуль для веб-проектов |
 | `docs/myasko-scan-integration.md` | Подробная спецификация протокола и веб-интеграции |
-| `README-ru.md` | Сборка, установка, настройка и проверка на ТСД |
+| `README.md` | Сборка, установка, настройка и проверка на ТСД |
 | `tests/` | Проверки контрактов, состояний и WebSocket |
 
 Сохрани имена настроек и схему существующей БД. Обновление APK с тем же applicationId и подписью должно сохранять конфигурацию и очередь. При изменении схемы нужна явная миграция; удаление приложения или очистка данных не являются способом обновления.
@@ -152,6 +152,8 @@ WS-сообщения — текстовый JSON. Входные команды
 
 | Направление | `type` | Обязательные данные и назначение |
 |---|---|---|
+| Клиент → сервер | `services_get` | `requestId`; запрос доступности (3.5+) |
+| Сервер → запрашивающий клиент | `services` | `requestId`, `hardwareScan`, `cameraScan`, `cameraPermissionGranted`, `cameraAutoLaunch` (3.5+) |
 | Клиент → сервер | `presence` | `active: boolean`; активность и heartbeat |
 | Сервер → клиент | `subscription` | `active: boolean`; назначение/отзыв получателя |
 | Сервер → активный клиент | `barcode` | Аппаратное событие, формат ниже |
@@ -182,6 +184,37 @@ WS-сообщения — текстовый JSON. Входные команды
 ```json
 {"type":"ack","id":"9a1d596e-25d1-4c95-b7fb-0c45d3b980a7"}
 ```
+
+### 7.1. Запрос доступных способов сканирования (3.5+)
+
+Сервер версии 3.5 объявляет `servicesQuery: true` в `ready`. После `ready` с protocol 2 клиент может отправить запрос, не ожидая активной подписки:
+
+```json
+{"type":"services_get","requestId":"services_query_01"}
+```
+
+Ответ только запрашивающему соединению (пример):
+
+```json
+{"type":"services","requestId":"services_query_01","hardwareScan":true,"cameraScan":true,"cameraPermissionGranted":true,"cameraAutoLaunch":false}
+```
+
+- `hardwareScan` — готовность локального приёма Android Broadcast (сервер запущен с валидной конфигурацией и зарегистрированным receiver). **Не означает обнаружение физического iData-сканера, корректность Action/Extra на ТСД или проверку оптики**. Драйвер не использует vendor SDK для определения аппаратного сканера.
+- `cameraScan` — Android сообщает наличие обычной камеры (`FEATURE_CAMERA_ANY`); ручной сценарий возможен и без заранее выданного CAMERA.
+- `cameraPermissionGranted` — текущее состояние CAMERA; при ручном запуске Android может запросить разрешение.
+- `cameraAutoLaunch` — текущая готовность настройки и разрешений автооткрытия; не гарантирует запуск ОС.
+- `requestId` — строка по шаблону `^[A-Za-z0-9_-]{16,80}$`, отражается в ответе. Неверный ID закрывает WS кодом 1008.
+
+Запрос только читает состояние: не открывает камеру, не активирует подписку, не продлевает lease, не читает и не подтверждает очередь. Ответ — снимок состояния, а не резервирование камеры; при реальном запросе возможны busy, отказ разрешения или ограничения ОС. После изменения настроек повторите запрос. При отсутствии `servicesQuery: true` не отправляйте новую команду: старые серверы protocol 2 её не знают. При закрытом WS доступность неизвестна, а не обязательно false.
+
+В референсном ES-модуле после получения `ready`:
+
+```javascript
+const services = await scanner.getServices();
+console.log(services.hardwareScan, services.cameraScan);
+```
+
+`getServices()` возвращает Promise с четырьмя boolean-полями без `type` и `requestId`. Параллельные вызовы разделяют текущий запрос, следующий вызов после его окончания получает свежий снимок. Ошибки: `services_not_connected`, `services_query_unsupported`, `services_timeout` (5 секунд), `services_disconnected`, `invalid_services_response`. Прикладной код должен обрабатывать отказ; не интерпретировать ошибку как отсутствие обоих способов. Камера и аппаратные сканы по-прежнему требуют активной подписки.
 
 ### 8. Несколько вкладок и активная страница
 
@@ -351,7 +384,7 @@ createMyaskoScanClient({
 });
 ```
 
-`processScan(scan)` — обязательная прикладная функция, может возвращать Promise. `onState(state, detail)` сообщает строковое состояние, `onCameraState(state)` — объект состояния камеры. Экземпляр предоставляет `start()`, `stop()`, `dispose()`, `requestCamera()`, `cancelCamera()`, `getCameraState()`. В состоянии камеры доступны `supported`, `requestId`, `status`, `code`, `autoLaunching`, `canRequest`, `canCancel`, `launchUrl`.
+`processScan(scan)` — обязательная прикладная функция, может возвращать Promise. `onState(state, detail)` сообщает строковое состояние, `onCameraState(state)` — объект состояния камеры. Экземпляр предоставляет `start()`, `stop()`, `dispose()`, `requestCamera()`, `cancelCamera()`, `getCameraState()`, `getServices()` (3.5+). В состоянии камеры доступны `supported`, `requestId`, `status`, `code`, `autoLaunching`, `canRequest`, `canCancel`, `launchUrl`.
 
 На страницу создаётся один экземпляр и один WS для обоих способов сканирования. При выходе из формы/SPA-маршрута отключай приём, при окончательном уничтожении вызывай `dispose()`. Защити обработку одного `id` от одновременного повторного вызова; долговременная дедупликация остаётся обязанностью прикладного хранилища. Пустой обработчик, запись только в консоль или необработанный `fetch()` без проверки ответа не означают успешную складскую операцию.
 
@@ -417,6 +450,7 @@ adb shell am broadcast -a com.example.idatawebview.SCAN -p com.example.idatawebv
 | ADB broadcast и реальный iData | Текст появляется на активной странице; Action/Extra соответствуют источнику |
 | String/UTF-8, ведущие нули, GS, CR/LF | Данные сохраняются без преобразований |
 | Неверный Extra/тип/UTF-8, пустой или слишком большой скан | Диагностика; невалидное событие не выдаётся за успешное |
+| Запрос `services_get` (3.5+) | Свежий ответ только запрашивающему клиенту; не меняет активного получателя, не запускает камеру, не удаляет очередь; старые серверы не получают неизвестную команду |
 | Нет активной страницы | Аппаратные события остаются в SQLite; после возвращения приходят FIFO |
 | Четыре WS-клиента, переключение вкладок | Получатель один; heartbeat старой вкладки не отнимает подписку |
 | Скрытие, blur, freeze/pagehide, возврат | Нет новой обработки и ACK в неактивной странице; соединение восстанавливается при возврате |
@@ -481,7 +515,7 @@ Kotlin/JVM-тесты находятся в `tests/CameraRequestsTest.kt`, `test
 
 Числа, имена сообщений и жизненный цикл сверены с исходниками 3.4:
 
-- [README проекта](../README-ru.md) и [спецификация интеграции](myasko-scan-integration.md).
+- [README проекта](../README.md) и [спецификация интеграции](myasko-scan-integration.md).
 - [Настройки сборки](../app/build.gradle.kts), [Manifest](../app/src/main/AndroidManifest.xml), [ScannerPrefs.kt](../app/src/main/java/com/example/idatawebview/ScannerPrefs.kt), [ScannerConfig.kt](../app/src/main/java/com/example/idatawebview/ScannerConfig.kt).
 - [ScannerService.kt](../app/src/main/java/com/example/idatawebview/ScannerService.kt), [ScanQueue.kt](../app/src/main/java/com/example/idatawebview/ScanQueue.kt), [LocalScannerServer.kt](../app/src/main/java/com/example/idatawebview/LocalScannerServer.kt).
 - [MainActivity.kt](../app/src/main/java/com/example/idatawebview/MainActivity.kt), [StartMinimize.kt](../app/src/main/java/com/example/idatawebview/StartMinimize.kt), [ScannerApplication.kt](../app/src/main/java/com/example/idatawebview/ScannerApplication.kt).

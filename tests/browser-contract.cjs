@@ -42,7 +42,7 @@ function page(initial = new Map(), port = '8766', local = true, visible = true, 
     setVisible(v, fire=true){document.visibilityState=v?'visible':'hidden'; if(fire)listeners.visibilitychange()},
     setFocus(v, fire=true){focused=v;if(fire)listeners[v?'focus':'blur']()},
     start(){get('connect').onclick();return sockets.at(-1)},
-    ready(ws,cameraScan=false){ws.open();ws.message({type:'ready',protocol:2,heartbeatMs:2000,leaseMs:8000,cameraScan})},
+    ready(ws,cameraScan=false,servicesQuery=false){ws.open();ws.message({type:'ready',protocol:2,heartbeatMs:2000,leaseMs:8000,cameraScan,...(servicesQuery ? {servicesQuery:true} : {})})},
     grant(ws,active=true){ws.message({type:'subscription',active})},
     fireTimer(delay){const t=[...timers.entries()].find(([,v])=>v.delay===delay);assert.ok(t,`timer ${delay}`);timers.delete(t[0]);t[1].cb()},
     records(){return JSON.parse(initial.get('idata.websocket.scans.v1')||'[]')}
@@ -127,3 +127,21 @@ console.log('PASS: multi-tab handoff, focus/visibility, late scan ignored, grant
   restored.get('cameraRequest').onclick();const id2=rw.sent.at(-1).requestId;rw.message({type:'camera_status',status:'awaiting_launch',requestId:id2});restored.get('cameraCancel').onclick();assert.deepEqual(rw.sent.at(-1),{type:'camera_cancel',requestId:id2});rw.message({type:'camera_result',status:'cancelled',requestId:id2});assert.equal(restored.get('cameraRequest').disabled,false);
 }
 console.log('PASS: camera request, gesture link, inactive gate, other tab isolation, reload, no ACK on storage error, result, cancellation.');
+
+{
+  const p=page(), ws=p.start();p.ready(ws,true,true);
+  const q=ws.sent.at(-1);assert.equal(q.type,'services_get');assert.match(q.requestId,/^[a-f0-9]{32}$/);
+  assert.equal(p.get('servicesRefresh').disabled,true);
+  ws.message({type:'services',requestId:'other',hardwareScan:true,cameraScan:true,cameraPermissionGranted:true,cameraAutoLaunch:true});
+  assert.match(p.get('servicesStatus').textContent,/Проверка/);
+  ws.message({type:'services',requestId:q.requestId,hardwareScan:true,cameraScan:true,cameraPermissionGranted:false,cameraAutoLaunch:false});
+  assert.match(p.get('servicesStatus').textContent,/приём готов/);assert.match(p.get('servicesStatus').textContent,/разрешение CAMERA/);
+  assert.equal(p.get('servicesRefresh').disabled,false);assert.equal(p.records().length,0);
+  p.get('servicesRefresh').onclick();const q2=ws.sent.at(-1);assert.notEqual(q2.requestId,q.requestId);
+  p.fireTimer(5000);assert.match(p.get('servicesStatus').textContent,/не ответил/);
+  p.get('servicesRefresh').onclick();ws.close(1006);
+  assert.equal(p.get('servicesRefresh').disabled,true);assert.match(p.get('servicesStatus').textContent,/Нет связи/);
+  const old=page(), legacy=old.start();old.ready(legacy);assert.deepEqual(legacy.sent,[presence(true)]);
+  assert.match(old.get('servicesStatus').textContent,/не поддерживает/);
+  console.log('PASS: diagnostic services query, correlation, timeout, reset, legacy handshake');
+}

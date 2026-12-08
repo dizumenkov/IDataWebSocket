@@ -2,7 +2,8 @@
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname,'../examples/myasko-scan.js'),'utf8').replace('export function','function');
-const session = new Map(), listeners = new Map(), sockets = [];
+const session = new Map(), listeners = new Map(), sockets = [], timers = new Map();
+let timerId = 0;
 let focused = true, fail = false, processed = [], deferred = null;
 const document = {
   visibilityState:'visible', hasFocus:()=>focused,
@@ -15,12 +16,12 @@ class WS {
   send(raw){assert.equal(this.readyState,1);this.sent.push(JSON.parse(raw));}
   close(){this.readyState=3;this.onclose?.({code:1000});}
   msg(m){this.onmessage?.({data:JSON.stringify(m)});}
-  ready(cameraScan=true){this.readyState=1;this.onopen?.();this.msg({type:'ready',protocol:2,heartbeatMs:2000,leaseMs:8000,cameraScan});}
+  ready(cameraScan=true, servicesQuery=false){this.readyState=1;this.onopen?.();this.msg({type:'ready',protocol:2,heartbeatMs:2000,leaseMs:8000,cameraScan,...(servicesQuery ? {servicesQuery:true} : {})});}
   grant(){this.msg({type:'subscription',active:true});}
 }
 const context = vm.createContext({document,window,WebSocket:WS,crypto:require('node:crypto').webcrypto,
   sessionStorage:{getItem:k=>session.get(k)??null,setItem:(k,v)=>session.set(k,v),removeItem:k=>session.delete(k)},
-  setTimeout:()=>1,clearTimeout:()=>{},console});
+  setTimeout:(cb,delay)=>{const id=++timerId;timers.set(id,{cb,delay});return id;},clearTimeout:id=>timers.delete(id),console});
 vm.runInContext(source,context);
 const callbacks={processScan:async s=>{if(fail)throw Error('WMS failure');processed.push(s.id);if(deferred)await deferred.promise;}};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -42,5 +43,38 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   deferred=null;document.visibilityState='visible';focused=true;listeners.get('visibilitychange')();ws.grant();ws.msg(result);await tick();assert.deepEqual(ws.sent.at(-1),{type:'camera_ack',requestId:id});assert.equal(client.getCameraState().requestId,null);assert.equal(session.size,0);
   const next=client.requestCamera();ws.msg({type:'camera_status',requestId:next,status:'awaiting_launch'});assert.equal(client.cancelCamera(),true);assert.deepEqual(ws.sent.at(-1),{type:'camera_cancel',requestId:next});ws.msg({type:'camera_result',requestId:next,status:'cancelled'});await tick();assert.equal(client.getCameraState().canRequest,true);
   client.dispose();const old=context.createMyaskoScanClient(callbacks);old.start();ws=sockets.at(-1);ws.ready(false);ws.grant();assert.equal(old.requestCamera(),null);assert.equal(old.getCameraState().canRequest,false);old.dispose();
+  // Feature negotiation: protocol 2.0-3.4 must not receive the new command.
+  const legacy=context.createMyaskoScanClient(callbacks);legacy.start();ws=sockets.at(-1);ws.ready();
+  const sentBefore=ws.sent.length;await assert.rejects(legacy.getServices(),/services_query_unsupported/);
+  assert.equal(ws.sent.length,sentBefore);legacy.dispose();
+  const services=context.createMyaskoScanClient(callbacks);
+  await assert.rejects(services.getServices(),/services_not_connected/);
+  services.start();ws=sockets.at(-1);ws.ready(true,true);
+  // Read-only query before subscription and while the page has no focus.
+  focused=false;listeners.get('blur')();
+  const first=services.getServices();const query=ws.sent.at(-1);
+  assert.equal(query.type,'services_get');assert.match(query.requestId,/^[a-f0-9]{32}$/);
+  assert.equal(services.getServices(),first);
+  let resolved=false;first.then(()=>{resolved=true;});
+  const values={hardwareScan:true,cameraScan:true,cameraPermissionGranted:false,cameraAutoLaunch:false};
+  ws.msg({type:'services',requestId:'unrelated_request',...values});
+  await tick();assert.equal(resolved,false);
+  ws.msg({type:'services',requestId:query.requestId,...values});
+  assert.deepEqual(JSON.parse(JSON.stringify(await first)),values);
+  assert.equal(services.getCameraState().canRequest,false);
+  const nextQuery=services.getServices();const nextId=ws.sent.at(-1).requestId;assert.notEqual(nextId,query.requestId);
+  const unavailable={hardwareScan:true,cameraScan:false,cameraPermissionGranted:false,cameraAutoLaunch:false};
+  ws.msg({type:'services',requestId:nextId,...unavailable});
+  assert.deepEqual(JSON.parse(JSON.stringify(await nextQuery)),unavailable);
+  const invalid=services.getServices();const invalidRejected=assert.rejects(invalid,/invalid_services_response/);
+  ws.msg({type:'services',requestId:ws.sent.at(-1).requestId,hardwareScan:'true'});
+  await invalidRejected;
+  const timeout=services.getServices();const timeoutRejected=assert.rejects(timeout,/services_timeout/);
+  const deadline=[...timers.entries()].find(([,v])=>v.delay===5000);assert.ok(deadline);
+  timers.delete(deadline[0]);deadline[1].cb();await timeoutRejected;
+  const disconnected=services.getServices();const disconnectRejected=assert.rejects(disconnected,/services_disconnected/);
+  ws.close();await disconnectRejected;services.dispose();focused=true;
+  assert.equal(timers.size,0);
+  console.log('PASS: services feature negotiation, inactive query, correlation, fresh snapshots, malformed response, timeout and disconnect');
   console.log('PASS: reusable module capability, request, active gating, tab reload, async duplicate gate, no ACK on failure/blur, camera ACK, cancellation, legacy compatibility');
 })().catch(e=>{console.error(e);process.exitCode=1;});

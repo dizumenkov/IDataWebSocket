@@ -1,9 +1,9 @@
 # МясКо Scan — спецификация интеграции с веб-приложениями Chrome Android
 
-**Версия приложения:** 3.4 (аппаратный сканер + автоматическое открытие обычной камеры; клиенты совместимы с 3.2/3.3).
-**Версия WebSocket-протокола:** 2, обратно совместимое расширение `cameraScan`, `cameraAutoLaunch`, `autoLaunching`.
+**Версия приложения:** 3.5 (запрос доступных способов сканирования; аппаратный сканер и обычная камера, базовые клиенты совместимы с 3.2/3.3/3.4).
+**Версия WebSocket-протокола:** 2, обратно совместимые расширения `cameraScan`, `cameraAutoLaunch`, `autoLaunching`, `servicesQuery`.
 **Назначение:** обязательный контракт для разработчиков и AI-агентов, реализующих страницы WMS, учётные интерфейсы и другие веб-приложения для ТСД Android со сканером iData.
-**Редакция контракта:** 3.4.
+**Редакция контракта:** 3.5.
 
 **Полное задание по решению:** [промпт для разработчика или AI-агента](myasko-scan-solution-prompt-ru.md). Он объединяет требования к Android-приложению, странице Chrome, автоматическому открытию камеры, сборке и приёмке; этот документ остаётся подробным справочником веб-интеграции.
 
@@ -68,6 +68,8 @@ Chrome не запускает нативный сервис самостоят�
 | type | Направление | Назначение |
 |---|---|---|
 | `ready` | Сервер → клиент | Готовность и версия протокола |
+| `services_get` | Клиент → сервер | Запрос доступных способов сканирования (3.5+) |
+| `services` | Сервер → запрашивающий клиент | Текущий снимок доступности (3.5+) |
 | `presence` | Клиент → сервер | Состояние активности страницы и heartbeat |
 | `subscription` | Сервер → клиент | Назначение или отзыв активной подписки |
 | `barcode` | Сервер → активный клиент | Один результат сканирования |
@@ -84,7 +86,7 @@ Chrome не запускает нативный сервис самостоят�
 Сервер отправляет сообщение сразу после подключения каждого клиента:
 
 ```json
-{"type":"ready","protocol":2,"heartbeatMs":2000,"leaseMs":8000,"cameraScan":true,"cameraAutoLaunch":true}
+{"type":"ready","protocol":2,"heartbeatMs":2000,"leaseMs":8000,"cameraScan":true,"cameraAutoLaunch":true,"servicesQuery":true}
 ```
 
 | Поле | Тип | Значение |
@@ -95,6 +97,7 @@ Chrome не запускает нативный сервис самостоят�
 | `leaseMs` | number | 8000 мс |
 | `cameraScan` | boolean (необязательное) | `true`, если устройство сообщает наличие обычной камеры; отсутствует у 3.2, `false` на устройстве без камеры. Не гарантирует разрешение или доступность камеры. |
 | `cameraAutoLaunch` | boolean (необязательное, 3.4+) | Состояние на момент handshake: камера есть, автооткрытие включено и оба разрешения выданы. Не гарантия запуска; может измениться без переподключения. Не блокировать `camera_scan`, если значение false/отсутствует — возможен ручной запуск. |
+| `servicesQuery` | boolean (необязательное, 3.5+) | `true`: поддерживается запрос `services_get`; при отсутствии поля/false команду не отправлять. |
 
 Событие `WebSocket.onopen` означает только наличие транспорта. Страница **должна дождаться `ready`**, проверить `protocol === 2`, затем сообщить о своей активности. При несовместимом протоколе показать ошибку и прекратить автоматические попытки до явного повторного подключения после обновления приложения. Версия 2.0 старого Android-проекта (protocol 1) с этим контрактом несовместима.
 
@@ -255,6 +258,37 @@ Chrome не запускает нативный сервис самостоят�
 
 Источники: [Ограничения фонового запуска Activity Android](https://developer.android.com/guide/components/activities/secure-bal), [Выдача специального разрешения](https://developer.android.com/reference/android/provider/Settings#ACTION_MANAGE_OVERLAY_PERMISSION), [Android Intents в Chrome](https://developer.chrome.com/docs/android/intents), [ZXing Android Embedded 4.3.0](https://github.com/journeyapps/zxing-android-embedded/releases/tag/v4.3.0).
 
+### 3.7. Запрос доступных способов сканирования (3.5+)
+
+Сервер версии 3.5 объявляет `servicesQuery: true` в `ready`. После `ready` с protocol 2 клиент может отправить запрос, не ожидая активной подписки:
+
+```json
+{"type":"services_get","requestId":"services_query_01"}
+```
+
+Ответ только запрашивающему соединению (пример):
+
+```json
+{"type":"services","requestId":"services_query_01","hardwareScan":true,"cameraScan":true,"cameraPermissionGranted":true,"cameraAutoLaunch":false}
+```
+
+- `hardwareScan` — готовность локального приёма Android Broadcast (сервер запущен с валидной конфигурацией и зарегистрированным receiver). **Не означает обнаружение физического iData-сканера, корректность Action/Extra на ТСД или проверку оптики**. Драйвер не использует vendor SDK для определения аппаратного сканера.
+- `cameraScan` — Android сообщает наличие обычной камеры (`FEATURE_CAMERA_ANY`); ручной сценарий возможен и без заранее выданного CAMERA.
+- `cameraPermissionGranted` — текущее состояние CAMERA; при ручном запуске Android может запросить разрешение.
+- `cameraAutoLaunch` — текущая готовность настройки и разрешений автооткрытия; не гарантирует запуск ОС.
+- `requestId` — строка по шаблону `^[A-Za-z0-9_-]{16,80}$`, отражается в ответе. Неверный ID закрывает WS кодом 1008.
+
+Запрос только читает состояние: не открывает камеру, не активирует подписку, не продлевает lease, не читает и не подтверждает очередь. Ответ — снимок состояния, а не резервирование камеры; при реальном запросе возможны busy, отказ разрешения или ограничения ОС. После изменения настроек повторите запрос. При отсутствии `servicesQuery: true` не отправляйте новую команду: старые серверы protocol 2 её не знают. При закрытом WS доступность неизвестна, а не обязательно false.
+
+В референсном ES-модуле после получения `ready`:
+
+```javascript
+const services = await scanner.getServices();
+console.log(services.hardwareScan, services.cameraScan);
+```
+
+`getServices()` возвращает Promise с четырьмя boolean-полями без `type` и `requestId`. Параллельные вызовы разделяют текущий запрос, следующий вызов после его окончания получает свежий снимок. Ошибки: `services_not_connected`, `services_query_unsupported`, `services_timeout` (5 секунд), `services_disconnected`, `invalid_services_response`. Прикладной код должен обрабатывать отказ; не интерпретировать ошибку как отсутствие обоих способов. Камера и аппаратные сканы по-прежнему требуют активной подписки.
+
 ## 4. Очередь, повторная доставка и идемпотентность
 
 Сервер сохраняет события в SQLite перед отправкой. Очередь общая для всех страниц; порядок FIFO по записи в БД, одновременно ожидает ACK не более одного события. Отдельных очередей на страницу, origin, пользователя или складской документ нет.
@@ -353,6 +387,7 @@ export function createMyaskoScanClient({
   let ready = false, subscribed = false, sentPresence = null;
   let heartbeatMs = 2000, attempts = 0;
   let heartbeat = null, reconnect = null, handshake = null;
+  let servicesQuerySupported = false, pendingServices = null;
   let cameraSupported = false, cameraId = null, cameraPhase = 'idle', cameraCode = null, cameraAutoLaunching = false;
   const validCameraId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(id);
   try { const id = sessionStorage.getItem(cameraStorageKey); if (validCameraId(id)) cameraId = id; } catch (_) {}
@@ -369,6 +404,48 @@ export function createMyaskoScanClient({
     if (socket !== ws || ws.readyState !== WebSocket.OPEN) return false;
     try { ws.send(JSON.stringify(message)); return true; }
     catch (e) { ws.close(); return false; }
+  }
+
+  // Read-only, correlated capability query. No active scan subscription is required.
+  function rejectServices(code) {
+    const pending = pendingServices;
+    if (!pending) return;
+    pendingServices = null;
+    clearTimeout(pending.timer);
+    pending.reject(new Error(code));
+  }
+  function getServices() {
+    const ws = socket;
+    if (!ws || !current(ws) || !ready || ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error('services_not_connected'));
+    }
+    // An older protocol-2 server would close on an unknown command.
+    if (!servicesQuerySupported) return Promise.reject(new Error('services_query_unsupported'));
+    if (pendingServices) return pendingServices.promise;
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const requestId = Array.from(bytes, x => x.toString(16).padStart(2, '0')).join('');
+    let resolve, reject;
+    const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+    const pending = { requestId, promise, resolve, reject, timer: null };
+    pendingServices = pending;
+    pending.timer = setTimeout(() => {
+      if (pendingServices === pending) rejectServices('services_timeout');
+    }, 5000);
+    if (!send(ws, {type:'services_get', requestId})) rejectServices('services_disconnected');
+    return promise;
+  }
+  function handleServices(m) {
+    const pending = pendingServices;
+    if (!pending || m.requestId !== pending.requestId) return;
+    const { hardwareScan, cameraScan, cameraPermissionGranted, cameraAutoLaunch } = m;
+    if (![hardwareScan, cameraScan, cameraPermissionGranted, cameraAutoLaunch]
+        .every(value => typeof value === 'boolean')) {
+      rejectServices('invalid_services_response'); return;
+    }
+    pendingServices = null;
+    clearTimeout(pending.timer);
+    pending.resolve({ hardwareScan, cameraScan, cameraPermissionGranted, cameraAutoLaunch });
   }
 
   function rememberCamera(id) {
@@ -441,6 +518,7 @@ export function createMyaskoScanClient({
       send(ws, { type: 'presence', active: false });
     }
     socket = null; ready = false; subscribed = false; sentPresence = null; cameraSupported = false;
+    servicesQuerySupported = false; rejectServices('services_disconnected');
     notifyCamera(); if (ws) ws.close();
   }
 
@@ -531,8 +609,11 @@ export function createMyaskoScanClient({
         }
         heartbeatMs = m.heartbeatMs;
         ready = true; cameraSupported = m.cameraScan === true; attempts = 0;
+        servicesQuerySupported = m.servicesQuery === true;
         clearTimeout(handshake); handshake = null;
         syncPresence(true);
+      } else if (ready && m?.type === 'services') {
+        handleServices(m);
       } else if (ready && m?.type === 'subscription') {
         subscribed = m.active === true && sentPresence === true && active();
         reportSubscription(); if (subscribed) pollCamera();
@@ -549,6 +630,7 @@ export function createMyaskoScanClient({
     ws.onclose = event => {
       if (socket !== ws) return;
       socket = null; ready = false; subscribed = false; sentPresence = null; cameraSupported = false;
+      servicesQuerySupported = false; rejectServices('services_disconnected');
       resetTimers(); notifyCamera();
       if ([1003, 1008, 1009].includes(event.code)) {
         enabled = false; onState('protocol-error', event.code); return;
@@ -590,7 +672,7 @@ export function createMyaskoScanClient({
     for (const [target, event, fn] of listeners) target.removeEventListener(event, fn);
   }
   notifyCamera();
-  return { start, stop, dispose, requestCamera, cancelCamera, getCameraState };
+  return { start, stop, dispose, requestCamera, cancelCamera, getCameraState, getServices };
 }
 ```
 

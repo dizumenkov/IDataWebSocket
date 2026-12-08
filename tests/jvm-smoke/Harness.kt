@@ -18,8 +18,12 @@ class ScannerApplication {
     val io=Executors.newSingleThreadScheduledExecutor()
     val main=Main(); val assets=Assets(); val queue=Queue()
     internal val cameraRequests=CameraRequests()
-    fun cameraAvailable() = true
-    fun cameraAutoLaunchReady() = true
+    @Volatile var cameraPresent = true
+    @Volatile var cameraPermission = true
+    @Volatile var cameraAuto = true
+    fun cameraAvailable() = cameraPresent
+    fun cameraPermissionGranted() = cameraPermission
+    fun cameraAutoLaunchReady() = cameraPresent && cameraPermission && cameraAuto
     // Simulate the Android launcher: native Activity creation is driven by test commands.
     fun startCameraRequest(id: String) {
         check(cameraRequests.get(id).status == "awaiting_launch")
@@ -37,6 +41,12 @@ fun main() {
         val cmd = readLine() ?: break
         if (cmd == "stop" || cmd.isBlank()) break
         val parts=cmd.split(' ')
+        if (parts[0] == "capabilities") {
+            app.cameraPresent = parts[1].toBooleanStrict()
+            app.cameraPermission = parts[2].toBooleanStrict()
+            app.cameraAuto = parts[3].toBooleanStrict()
+            println("CAPABILITIES"); System.out.flush()
+        }
         if (parts[0] == "claim") check(app.cameraRequests.claim(parts[1], automatic = true))
         if (parts[0] == "fallback") check(app.cameraRequests.manualFallback(parts[1], "auto_launch_timeout"))
         if (parts[0] == "complete") check(app.cameraRequests.complete(parts[1], "ok", "4601234567890", "EAN_13"))

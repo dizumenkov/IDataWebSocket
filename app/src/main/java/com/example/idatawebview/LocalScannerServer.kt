@@ -89,7 +89,8 @@ class LocalScannerServer(
                 // Accept every local connection. No scans until the page reports presence.
                 if (send(conn, JSONObject().put("type", "ready").put("protocol", 2)
                         .put("heartbeatMs", 2000).put("leaseMs", 8000).put("cameraScan", app.cameraAvailable())
-                        .put("cameraAutoLaunch", app.cameraAutoLaunchReady()).toString())) {
+                        .put("cameraAutoLaunch", app.cameraAutoLaunchReady())
+                        .put("servicesQuery", true).toString())) {
                     peers[conn] = Presence()
                     publishClients()
                 }
@@ -142,6 +143,21 @@ class LocalScannerServer(
             conn.close(1008, "Invalid JSON"); return
         }
         when (json.optString("type")) {
+            "services_get" -> {
+                // Read-only capability query; it does not acquire or renew a subscription.
+                val id = json.opt("requestId") as? String ?: ""
+                if (!CameraRequests.validId(id)) {
+                    conn.close(1008, "Invalid services requestId"); return
+                }
+                // ScannerService registers its broadcast receiver before starting this server.
+                // This is receiver readiness, NOT detection of a physical iData scanner.
+                val camera = app.cameraAvailable()
+                send(conn, JSONObject().put("type", "services").put("requestId", id)
+                    .put("hardwareScan", ready && !closed && config.isValid)
+                    .put("cameraScan", camera)
+                    .put("cameraPermissionGranted", app.cameraPermissionGranted())
+                    .put("cameraAutoLaunch", camera && app.cameraAutoLaunchReady()).toString())
+            }
             "presence" -> {
                 val active = json.opt("active") as? Boolean
                 if (active == null) { conn.close(1008, "Boolean active required"); return }

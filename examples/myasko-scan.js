@@ -14,6 +14,7 @@ export function createMyaskoScanClient({
   let ready = false, subscribed = false, sentPresence = null;
   let heartbeatMs = 2000, attempts = 0;
   let heartbeat = null, reconnect = null, handshake = null;
+  let servicesQuerySupported = false, pendingServices = null;
   let cameraSupported = false, cameraId = null, cameraPhase = 'idle', cameraCode = null, cameraAutoLaunching = false;
   const validCameraId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(id);
   try { const id = sessionStorage.getItem(cameraStorageKey); if (validCameraId(id)) cameraId = id; } catch (_) {}
@@ -30,6 +31,48 @@ export function createMyaskoScanClient({
     if (socket !== ws || ws.readyState !== WebSocket.OPEN) return false;
     try { ws.send(JSON.stringify(message)); return true; }
     catch (e) { ws.close(); return false; }
+  }
+
+  // Read-only, correlated capability query. No active scan subscription is required.
+  function rejectServices(code) {
+    const pending = pendingServices;
+    if (!pending) return;
+    pendingServices = null;
+    clearTimeout(pending.timer);
+    pending.reject(new Error(code));
+  }
+  function getServices() {
+    const ws = socket;
+    if (!ws || !current(ws) || !ready || ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error('services_not_connected'));
+    }
+    // An older protocol-2 server would close on an unknown command.
+    if (!servicesQuerySupported) return Promise.reject(new Error('services_query_unsupported'));
+    if (pendingServices) return pendingServices.promise;
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const requestId = Array.from(bytes, x => x.toString(16).padStart(2, '0')).join('');
+    let resolve, reject;
+    const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+    const pending = { requestId, promise, resolve, reject, timer: null };
+    pendingServices = pending;
+    pending.timer = setTimeout(() => {
+      if (pendingServices === pending) rejectServices('services_timeout');
+    }, 5000);
+    if (!send(ws, {type:'services_get', requestId})) rejectServices('services_disconnected');
+    return promise;
+  }
+  function handleServices(m) {
+    const pending = pendingServices;
+    if (!pending || m.requestId !== pending.requestId) return;
+    const { hardwareScan, cameraScan, cameraPermissionGranted, cameraAutoLaunch } = m;
+    if (![hardwareScan, cameraScan, cameraPermissionGranted, cameraAutoLaunch]
+        .every(value => typeof value === 'boolean')) {
+      rejectServices('invalid_services_response'); return;
+    }
+    pendingServices = null;
+    clearTimeout(pending.timer);
+    pending.resolve({ hardwareScan, cameraScan, cameraPermissionGranted, cameraAutoLaunch });
   }
 
   function rememberCamera(id) {
@@ -102,6 +145,7 @@ export function createMyaskoScanClient({
       send(ws, { type: 'presence', active: false });
     }
     socket = null; ready = false; subscribed = false; sentPresence = null; cameraSupported = false;
+    servicesQuerySupported = false; rejectServices('services_disconnected');
     notifyCamera(); if (ws) ws.close();
   }
 
@@ -192,8 +236,11 @@ export function createMyaskoScanClient({
         }
         heartbeatMs = m.heartbeatMs;
         ready = true; cameraSupported = m.cameraScan === true; attempts = 0;
+        servicesQuerySupported = m.servicesQuery === true;
         clearTimeout(handshake); handshake = null;
         syncPresence(true);
+      } else if (ready && m?.type === 'services') {
+        handleServices(m);
       } else if (ready && m?.type === 'subscription') {
         subscribed = m.active === true && sentPresence === true && active();
         reportSubscription(); if (subscribed) pollCamera();
@@ -210,6 +257,7 @@ export function createMyaskoScanClient({
     ws.onclose = event => {
       if (socket !== ws) return;
       socket = null; ready = false; subscribed = false; sentPresence = null; cameraSupported = false;
+      servicesQuerySupported = false; rejectServices('services_disconnected');
       resetTimers(); notifyCamera();
       if ([1003, 1008, 1009].includes(event.code)) {
         enabled = false; onState('protocol-error', event.code); return;
@@ -251,5 +299,5 @@ export function createMyaskoScanClient({
     for (const [target, event, fn] of listeners) target.removeEventListener(event, fn);
   }
   notifyCamera();
-  return { start, stop, dispose, requestCamera, cancelCamera, getCameraState };
+  return { start, stop, dispose, requestCamera, cancelCamera, getCameraState, getServices };
 }
