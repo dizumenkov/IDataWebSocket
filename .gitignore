@@ -1,0 +1,31 @@
+# Gradle
+.gradle/
+**/build/
+
+# Android Studio
+.idea/
+*.iml
+
+# Local SDK settings
+local.properties
+
+# Android build artifacts
+*.apk
+*.aab
+*.ap_
+
+# Signing keys
+*.jks
+*.keystore
+keystore.properties
+
+# Local environment
+.env
+.env.*
+captures/
+.externalNativeBuild/
+.cxx/
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>МясКо Scan · Проверка WebSocket</title>
+<style>
+:root{color-scheme:light;--ink:#162532;--muted:#5c6c78;--line:#dbe4e9;--accent:#087f8c;background:#f1f5f7;font-family:system-ui,sans-serif;color:var(--ink)}*{box-sizing:border-box}body{margin:0}main{max-width:760px;margin:auto;padding:20px 14px 40px}header{margin-bottom:18px}h1{font-size:1.55rem;margin:0 0 6px}h2{font-size:1.1rem;margin:0 0 12px}p{margin:5px 0 12px;line-height:1.45}.muted{color:var(--muted);font-size:.88rem}section{border:1px solid var(--line);background:white;border-radius:12px;padding:15px;margin:12px 0}label{display:block;font-size:.87rem;font-weight:600;margin:12px 0 5px}input{width:100%;font:inherit;padding:11px;border:1px solid #aabac4;border-radius:7px;background:white;color:var(--ink)}button{font:inherit;font-weight:600;border:1px solid var(--line);border-radius:8px;padding:10px 13px;background:#fff;color:var(--ink);cursor:pointer;min-height:44px}button.primary{background:var(--accent);color:white;border-color:var(--accent)}button:disabled{opacity:.5;cursor:default}.buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.status{padding:9px 11px;border-radius:6px;background:#edf1f4;overflow-wrap:anywhere}.status[data-state="ready"]{background:#e1f4ec;color:#12623e}.status[data-state="error"]{background:#fbece8;color:#a52c1d}#last{font-family:ui-monospace,monospace;font-size:clamp(1.3rem,5.5vw,2rem);white-space:pre-wrap;overflow-wrap:anywhere;min-height:48px;margin:14px 0 5px}#history{list-style:none;margin:0;padding:0}#history li{border-top:1px solid var(--line);padding:10px 0}#history code{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.96rem}#history small{display:block;color:var(--muted);margin-top:5px;font-size:.76rem}.headrow{display:flex;align-items:center;justify-content:space-between;gap:10px}#notice{min-height:1.3em;color:#a52c1d;font-size:.85rem}
+.camera-link{display:inline-flex;align-items:center;min-height:44px;padding:10px 13px;background:#087f8c;color:white;font-weight:600;border-radius:8px;text-decoration:none}.camera-link[hidden]{display:none}
+</style>
+</head>
+<body><main>
+<header><h1>МясКо Scan</h1><p class="muted">Chrome Android · локальный драйвер сканера</p></header>
+<section aria-labelledby="settings-title"><h2 id="settings-title">Подключение к Android-сервису</h2>
+<div id="status" class="status" data-state="idle" role="status">Не подключено</div>
+<label for="url">Адрес WebSocket</label><input id="url" type="url" value="ws://127.0.0.1:8765/scan" autocomplete="off" spellcheck="false">
+<div class="buttons"><button class="primary" id="connect">Подключиться</button><button id="disconnect" disabled>Отключиться</button></div>
+<p class="muted">Можно открыть несколько вкладок. Сканы получает только видимая страница с фокусом (не требуется фокус в поле ввода). Скрытая вкладка остаётся подключённой, но не получает сканы. При возвращении связь и подписка восстанавливаются автоматически. Авторизация не требуется.</p><div id="notice" role="alert"></div>
+</section>
+<section aria-labelledby="camera-title"><h2 id="camera-title">Сканирование обычной камерой</h2>
+<div class="status" id="cameraStatus" role="status">Ожидание активной подписки</div>
+<div class="buttons"><button class="primary" id="cameraRequest" disabled>Сканировать камерой</button><a id="cameraLaunch" class="camera-link" hidden>Открыть камеру</a><button id="cameraCancel" disabled>Отменить запрос</button></div>
+<p class="muted">Нажмите «Сканировать камерой» и наведите камеру на код. При включённом автооткрытии и выданных разрешениях камера откроется сама. Если Android заблокирует запуск, появится ссылка «Открыть камеру» и уведомление. Результат вернётся в эту вкладку после восстановления активной подписки.</p></section>
+<section><h2>Последний скан</h2><p class="muted">Новых сканов в этой вкладке: <strong id="tabCount">0</strong></p><div id="last">—</div><p class="muted" id="lastMeta">Ожидание данных от сканера</p><div class="buttons"><button id="copy" disabled>Копировать исходный код</button><button id="export" disabled>Экспорт JSON</button></div><p class="muted">Управляющие символы отображаются как &lt;GS&gt;, &lt;CR&gt;, &lt;LF&gt; и т. п.; исходный текст не изменяется.</p></section>
+<section><div class="headrow"><h2>Журнал <span id="count">0</span></h2><button id="clear">Очистить</button></div><p class="muted">Общий журнал этого адреса: последние 500 записей сохраняются в localStorage. Скрытые вкладки не обновляют журнал по WebSocket. ACK отправляется только после сохранения. Одинаковые коды с разными ID — разные сканы.</p><ol id="history"></ol></section>
+</main>
+<script>
+'use strict';
+// Protocol 2: ready -> presence -> subscription -> barcode -> ack.
+const $ = id => document.getElementById(id);
+const storageKey = 'idata.websocket.scans.v1';
+const MAX_HISTORY = 500;
+let history = [];
+let socket = null, desired = false, serverReady = false;
+let retryTimer = null, readyTimer = null, heartbeatTimer = null, attempt = 0;
+let suspended = false, presenceSent = null, subscribed = false, tabCount = 0;
+const HEARTBEAT_MS = 2000;
+let cameraSupported = false, cameraId = null, cameraPhase = '', cameraMessage = '', cameraAutoLaunching = false;
+const cameraKey = 'myasko.camera.pending.v1';
+const cameraIdValid = id => typeof id === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(id);
+try {
+  const saved = sessionStorage.getItem(cameraKey);
+  if (cameraIdValid(saved)) cameraId = saved;
+} catch (_) {} // in-memory fallback while the document lives
+function rememberCamera(id) {
+  cameraId = id;
+  try { if (id) sessionStorage.setItem(cameraKey,id); else sessionStorage.removeItem(cameraKey); } catch (_) {}
+}
+function cameraControls() {
+  const allowed = cameraSupported && socket && mayReceive(socket) && socket.readyState === WebSocket.OPEN;
+  $('cameraRequest').disabled = !allowed || !!cameraId;
+  $('cameraCancel').disabled = !allowed || !cameraId || cameraPhase !== 'awaiting_launch';
+  $('cameraLaunch').hidden = !(allowed && cameraId && cameraPhase === 'awaiting_launch' && !cameraAutoLaunching);
+  if (!$('cameraLaunch').hidden) {
+    $('cameraLaunch').href = `intent://camera/${cameraId}#Intent;scheme=myaskoscan;package=com.example.idatawebview;end`;
+  }
+  $('cameraStatus').textContent = cameraMessage || (cameraId ? 'Ожидание результата запроса…' :
+    (serverReady && !cameraSupported ? 'Камера недоступна или требуется МясКо Scan 3.3' :
+      (allowed ? 'Готово к запросу камеры' : 'Ожидание активной подписки')));
+}
+function sendCamera(type) {
+  const ws = socket;
+  if (!cameraSupported || !cameraId || !ws || !mayReceive(ws) || ws.readyState !== WebSocket.OPEN) return false;
+  try { ws.send(JSON.stringify({type, requestId:cameraId})); return true; }
+  catch (_) { ws.close(); return false; }
+}
+function pollCamera() { if (cameraId) sendCamera('camera_get'); }
+function startCamera() {
+  if (!cameraSupported || !socket || !mayReceive(socket) || cameraId) return;
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  rememberCamera(Array.from(bytes, b => b.toString(16).padStart(2,'0')).join(''));
+  cameraPhase = 'requesting'; cameraAutoLaunching = false; cameraMessage = 'Запрос отправлен…';
+  sendCamera('camera_scan'); cameraControls();
+}
+function handleCamera(msg, ws) {
+  if (!cameraId || msg.requestId !== cameraId || !mayReceive(ws)) return;
+  if (msg.type === 'camera_status') {
+    if (msg.status === 'awaiting_launch') {
+      cameraPhase = msg.status; cameraAutoLaunching = msg.autoLaunching === true;
+      cameraMessage = cameraAutoLaunching ? 'Камера открывается автоматически…' :
+        'Запрос принят. Откройте камеру.' + (msg.code ? ' · ' + msg.code : '');
+    } else if (msg.status === 'scanning') {
+      cameraPhase = msg.status; cameraAutoLaunching = false; cameraMessage = 'Сканирование… Ожидаем возврата из камеры.';
+    }
+    cameraControls(); return;
+  }
+  if (msg.status === 'ok') {
+    if (msg.id !== 'camera-' + cameraId || msg.source !== 'camera' ||
+        typeof msg.format !== 'string' || typeof msg.text !== 'string' || !msg.text.length ||
+        !Number.isFinite(msg.receivedAt)) {
+      cameraMessage = 'Некорректный результат камеры; подтверждение не отправлено.'; cameraControls(); return;
+    }
+    // Same local journal, independent camera ACK. Do not ACK the hardware FIFO.
+    if (!saveScan({...msg, type:'barcode'}, ws)) return;
+    cameraMessage = 'Код считан камерой: ' + msg.format;
+  } else if (['busy','not_found','cancelled','error','timeout'].includes(msg.status)) {
+    const labels = {busy:'Камера уже занята другим запросом',not_found:'Запрос отсутствует или истёк. Создайте новый.',cancelled:'Сканирование отменено',error:'Ошибка камеры',timeout:'Время запроса истекло'};
+    cameraMessage = labels[msg.status] + (msg.code ? ' · ' + msg.code : '');
+  } else return;
+  if (sendCamera('camera_ack')) { rememberCamera(null); cameraPhase = ''; cameraAutoLaunching = false; }
+  cameraControls();
+}
+function isActivePage() {
+  return !suspended && document.visibilityState === 'visible' && document.hasFocus();
+}
+function mayReceive(ws) {
+  return desired && socket === ws && serverReady && subscribed && presenceSent === true && isActivePage();
+}
+let activeUrl = '';
+const localPage = location.protocol === 'http:' && location.hostname === '127.0.0.1' && Number(location.port) >= 1025;
+if (localPage) {
+  $('url').value = `ws://127.0.0.1:${Number(location.port)-1}/scan`;
+}
+function setStatus(message, state = 'idle') { $('status').textContent = message; $('status').dataset.state = state; }
+function setNotice(message) { $('notice').textContent = message; }
+function controls() {
+  $('connect').disabled = desired; $('disconnect').disabled = !desired;
+  $('url').disabled = desired;
+  $('copy').disabled = !history.length; $('export').disabled = !history.length;
+  cameraControls();
+}
+function displayText(text) {
+  return text.replace(/[\u0000-\u001f\u007f]/g, c => ({'\u001d':'<GS>','\r':'<CR>','\n':'<LF>','\t':'<TAB>','\0':'<NUL>'}[c] || `<0x${c.charCodeAt(0).toString(16).padStart(2,'0').toUpperCase()}>`));
+}
+function validScan(x) {
+  return x && x.type === 'barcode' && typeof x.id === 'string' && x.id.length > 0 && typeof x.text === 'string' && Number.isFinite(x.receivedAt);
+}
+function render() {
+  const last = history[0];
+  $('last').textContent = last ? displayText(last.text) : '—';
+  $('lastMeta').textContent = last ? new Date(last.receivedAt).toLocaleString() + (last.source === 'camera' ? ' · Камера · ' + (last.format || '') + ' · ' : ' · Broadcast · ') + last.id : 'Ожидание данных от сканера';
+  $('count').textContent = String(history.length);
+  $('tabCount').textContent = String(tabCount);
+  const fragment = document.createDocumentFragment();
+  for (const scan of history) {
+    const li = document.createElement('li'), code = document.createElement('code'), meta = document.createElement('small');
+    code.textContent = displayText(scan.text);
+    meta.textContent = new Date(scan.receivedAt).toLocaleString() + (scan.source === 'camera' ? ' · Камера · ' : ' · Broadcast · ') + scan.id;
+    li.append(code, meta); fragment.append(li);
+  }
+  $('history').replaceChildren(fragment); controls();
+}
+try {
+  const raw = localStorage.getItem(storageKey);
+  if (raw !== null) {
+    const saved = JSON.parse(raw);
+    if (!Array.isArray(saved) || !saved.every(validScan)) throw Error('Invalid history');
+    history = saved.slice(0, MAX_HISTORY);
+  }
+} catch (e) { setNotice('Не удалось прочитать журнал. Проверьте доступность хранилища Chrome.'); }
+function saveScan(scan, ws) {
+  if (!mayReceive(ws)) return false;
+  if (!validScan(scan)) { setNotice('Некорректный формат скана. ACK не отправлен.'); return false; }
+  try {
+    // Re-read storage before ACK; preserve data across reload and browser reconnect.
+    const raw = localStorage.getItem(storageKey);
+    const stored = raw === null ? [] : JSON.parse(raw);
+    if (!Array.isArray(stored) || !stored.every(validScan)) throw Error('Invalid history');
+    const found = stored.find(x => x.id === scan.id);
+    if (found && found.text !== scan.text) throw Error('Conflicting event ID');
+    const next = (found ? stored : [scan, ...stored]).slice(0, MAX_HISTORY);
+    // ACK must never precede successful persistent storage, even for duplicates.
+    localStorage.setItem(storageKey, JSON.stringify(next));
+    history = next;
+    if (!found) tabCount++;
+  } catch (e) {
+    setNotice('Не удалось сохранить скан. ACK не отправлен; Android повторит доставку. Освободите место или очистите журнал.');
+    return false;
+  }
+  setNotice(''); render(); return true;
+}
+function saveAndAck(scan, ws) {
+  if (!saveScan(scan, ws)) return;
+  if (mayReceive(ws) && ws.readyState === WebSocket.OPEN) {
+    try { ws.send(JSON.stringify({type:'ack', id:scan.id})); }
+    catch (e) { ws.close(); }
+  }
+}
+function clearHeartbeat() { clearTimeout(heartbeatTimer); heartbeatTimer = null; }
+function clearTimers() { clearTimeout(retryTimer); clearTimeout(readyTimer); retryTimer = readyTimer = null; clearHeartbeat(); }
+function presenceStatus() {
+  cameraControls();
+  if (!serverReady) return;
+  if (!isActivePage()) setStatus('Подключено · страница неактивна, приём приостановлен');
+  else if (subscribed) setStatus('Подключено · активная страница, ожидаем сканирование', 'ready');
+  else setStatus('Подключено · ожидание активной подписки');
+}
+function syncPresence(force = false) {
+  clearHeartbeat();
+  const ws = socket;
+  if (!desired || !serverReady || !ws || ws.readyState !== WebSocket.OPEN) return;
+  const active = isActivePage();
+  if (active !== presenceSent) subscribed = false;
+  if (force || active !== presenceSent) {
+    try { ws.send(JSON.stringify({type:'presence', active})); presenceSent = active; }
+    catch (e) { ws.close(); return; }
+  }
+  presenceStatus();
+  if (active) { pollCamera(); heartbeatTimer = setTimeout(() => syncPresence(true), HEARTBEAT_MS); }
+}
+function scheduleReconnect() {
+  if (!desired || suspended || retryTimer !== null) return;
+  if (document.visibilityState !== 'visible') { setStatus('Нет связи · ожидание возвращения на вкладку'); return; }
+  const delay = Math.min(15000, 1000 * 2 ** Math.min(attempt++, 4));
+  setStatus(`Нет связи. Повтор через ${Math.round(delay/1000)} с…`, 'error');
+  retryTimer = setTimeout(() => { retryTimer = null; if (desired) connect(); }, delay);
+}
+function connect() {
+  if (!desired || socket || suspended || document.visibilityState !== 'visible') return;
+  serverReady = false; subscribed = false; presenceSent = null; cameraSupported = false; cameraControls();
+  setStatus('Подключение…');
+  let ws;
+  try { ws = new WebSocket(activeUrl); }
+  catch (e) { setNotice('Chrome отклонил WebSocket. Проверьте URL и политику безопасности страницы.'); scheduleReconnect(); return; }
+  socket = ws;
+  readyTimer = setTimeout(() => { if (socket === ws && !serverReady) ws.close(); }, 12000);
+  ws.onopen = () => {
+    if (socket !== ws || !desired) { ws.close(); return; }
+    setStatus('Ожидание сервера…');
+  };
+  ws.onmessage = event => {
+    if (socket !== ws || !desired || suspended) return;
+    let msg;
+    try { msg = JSON.parse(event.data); } catch (e) { ws.close(1000, 'Invalid JSON'); return; }
+    if (msg && msg.type === 'ready') {
+      if (msg.protocol !== 2) {
+        setNotice('Несовместимая версия протокола. Обновите Android-приложение и HTML до версии 3.0.');
+        desired = false; clearTimers(); socket = null; ws.close(); controls(); setStatus('Несовместимый сервер', 'error'); return;
+      }
+      serverReady = true; cameraSupported = msg.cameraScan === true; attempt = 0; clearTimeout(readyTimer); readyTimer = null;
+      setNotice(''); syncPresence(true);
+    } else if (serverReady && msg && msg.type === 'subscription') {
+      subscribed = msg.active === true && presenceSent === true && isActivePage();
+      presenceStatus(); if (subscribed) pollCamera();
+    } else if (serverReady && msg && (msg.type === 'camera_status' || msg.type === 'camera_result')) {
+      handleCamera(msg, ws);
+    } else if (serverReady && msg && msg.type === 'barcode') {
+      // A scan already in transit may arrive after the tab becomes hidden.
+      // Never process or acknowledge it in an inactive tab; Android keeps it queued.
+      if (mayReceive(ws)) saveAndAck(msg, ws);
+      else if (!isActivePage() && presenceSent !== false) syncPresence();
+    }
+  };
+  ws.onerror = () => { if (socket === ws) setNotice('Проверьте, что сервис запущен, Chrome имеет доступ к локальному устройству.'); };
+  ws.onclose = event => {
+    if (socket !== ws) return;
+    socket = null; serverReady = false; subscribed = false; presenceSent = null; cameraSupported = false; cameraControls();
+    clearTimeout(readyTimer); readyTimer = null; clearHeartbeat();
+    if (!desired) return;
+    if (event.code === 1008) {
+      desired = false; controls(); setStatus('Сервер закрыл соединение: проверьте протокол', 'error');
+    } else scheduleReconnect();
+  };
+}
+function closeTransport() {
+  clearTimers();
+  const ws = socket;
+  if (ws && serverReady && presenceSent === true && ws.readyState === WebSocket.OPEN) {
+    try { ws.send(JSON.stringify({type:'presence', active:false})); } catch (e) {}
+  }
+  socket = null; serverReady = false; subscribed = false; presenceSent = null; cameraSupported = false; cameraControls();
+  if (ws) ws.close();
+}
+function stop() {
+  desired = false; closeTransport();
+  setStatus('Отключено'); controls();
+}
+function start() {
+  if (desired) return;
+  const candidate = $('url').value.trim();
+  let parsed;
+  try { parsed = new URL(candidate); } catch (e) { setNotice('Некорректный URL.'); return; }
+  // Connect only to the local Android driver.
+  if (parsed.protocol !== 'ws:' || parsed.hostname !== '127.0.0.1' || !parsed.port || parsed.pathname !== '/scan' || parsed.search || parsed.hash || parsed.username || parsed.password) {
+    setNotice('Нужен адрес ws://127.0.0.1:ПОРТ/scan.'); return;
+  }
+  activeUrl = parsed.href; attempt = 0; desired = true; setNotice(''); controls(); connect();
+}
+$('cameraRequest').onclick = startCamera;
+$('cameraCancel').onclick = () => sendCamera('camera_cancel');
+$('connect').onclick = start;
+$('disconnect').onclick = stop;
+$('clear').onclick = () => {
+  if (!confirm('Очистить локальный журнал Chrome? Это не удаляет очередь Android.')) return;
+  // Disconnect first; no simultaneous ACK while deleting dedup history.
+  stop();
+  try { localStorage.removeItem(storageKey); history = []; tabCount = 0; render(); setNotice('Журнал очищен. Подключитесь заново.'); }
+  catch (e) { setNotice('Не удалось очистить хранилище.'); }
+};
+$('copy').onclick = async () => {
+  if (!history.length) return;
+  try { await navigator.clipboard.writeText(history[0].text); setNotice('Исходный код скопирован.'); }
+  catch (e) { setNotice('Chrome не разрешил копирование. Используйте экспорт JSON.'); }
+};
+$('export').onclick = () => {
+  const blob = new Blob([JSON.stringify(history, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = 'idata-scans.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+function updatePresence() {
+  cameraControls();
+  if (!desired || suspended) return;
+  if (document.visibilityState === 'visible' && !socket) {
+    clearTimeout(retryTimer); retryTimer = null; connect();
+  } else if (document.visibilityState !== 'visible') {
+    clearTimeout(retryTimer); retryTimer = null;
+  }
+  syncPresence();
+}
+function suspendPage() {
+  suspended = true; closeTransport();
+  if (desired) setStatus('Подключение приостановлено до возврата на страницу');
+}
+function resumePage() { suspended = false; updatePresence(); }
+document.addEventListener('visibilitychange', updatePresence);
+window.addEventListener('focus', updatePresence);
+window.addEventListener('blur', updatePresence);
+document.addEventListener('freeze', suspendPage);
+document.addEventListener('resume', resumePage);
+window.addEventListener('pagehide', suspendPage);
+window.addEventListener('pageshow', resumePage);
+render();
+if (localPage) start();
+</script>
+</body>
+</html>
