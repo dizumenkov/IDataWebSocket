@@ -290,3 +290,7 @@ examples/myasko-scan.js
 - `node tests/integration-module.cjs` — успешно: референсный ES-модуль, обнаружение поддержки камеры, запрос, восстановление ID, асинхронная обработка без двойного вызова, отсутствие camera_ack при отказе/потере активности, отмена и совместимость с 3.2.
 - `tests/CameraRequestsTest.kt` — жизненный цикл камеры, один незавершённый запрос, отмена, ACK, истечение сроков и сохранение GS в декодированном тексте. Команда: `kotlinc app/src/main/java/com/example/idatawebview/CameraRequests.kt app/src/main/java/com/example/idatawebview/CameraOptions.kt tests/CameraRequestsTest.kt -include-runtime -d /tmp/camera-tests.jar && java -jar /tmp/camera-tests.jar`. JavaScript и JVM smoke дополнены тестами автооткрытия, fallback, отказа позднему автоматическому запуску и имитацией результата Activity; реальный запуск Activity и камера не проверялись.
 - В исходной среде 3.4 APK не был собран: Android SDK/Gradle отсутствовали, Maven-зависимости не загружались. Реальный Android Chrome и iData не были проверены. Выполните сборку и тест по разделам 2–3; особенно проверьте `document.hasFocus()` и переключение вкладок на вашей прошивке.
+
+
+## План 3.6
+Согласованные [требования 3.6](docs/requirements-3.6.md) опубликованы отдельно. Это план, не реализованная функциональность; текущий код остаётся 3.5 с SQLite.
