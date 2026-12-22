@@ -99,6 +99,8 @@ class ScannerService : Service() {
         val newReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent == null || intent.action != config.action) return
+                val target = server ?: return
+                val owner = target.captureRecipient() ?: return
                 val receivedAt = System.currentTimeMillis()
                 val scanText = try {
                     extractText(intent, config.extra)
@@ -110,15 +112,12 @@ class ScannerService : Service() {
                     UUID.randomUUID().toString(), scanText, receivedAt, config.action, config.extra
                 )
                 val pendingResult = goAsync()
-                // A short database insert only: no network or long-running work in goAsync.
+                // Deliver only to the recipient captured when the broadcast arrived.
                 app.io.execute {
                     try {
-                        app.queue.insert(scan)
-                        app.clearError()
-                        app.updateCount()
-                        server?.pump()
+                        if (server === target) target.acceptScan(scan, owner)
                     } catch (error: Exception) {
-                        app.reportError("Не удалось сохранить скан в SQLite.", error)
+                        app.reportError("Не удалось принять скан.", error)
                     } finally {
                         pendingResult.finish()
                     }
@@ -230,7 +229,7 @@ class ScannerService : Service() {
         app.startRequested = false
         app.pendingLaunch = false
         stopServer()
-        // The application executor stays alive to complete pending goAsync inserts.
+        // The application executor stays alive to complete pending goAsync work.
         super.onDestroy()
     }
 

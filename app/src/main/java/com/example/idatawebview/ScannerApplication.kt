@@ -18,11 +18,11 @@ import android.util.Log
 import java.util.concurrent.Executors
 
 class ScannerApplication : Application() {
-    // Database, socket delivery and configuration writes are serialized.
+    // RAM queue, socket delivery and configuration writes are serialized.
     val io = Executors.newSingleThreadScheduledExecutor()
     val main = Handler(Looper.getMainLooper())
     val prefs by lazy { ScannerPrefs(this) }
-    val queue by lazy { ScanQueue(this) }
+    val queue by lazy { ScanQueue() }
     internal val cameraRequests = CameraRequests()
     fun cameraAvailable() = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
 

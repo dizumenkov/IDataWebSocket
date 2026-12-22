@@ -49,7 +49,16 @@ class LocalScannerServer(
     private data class Presence(var order: Long = 0, var renewedAt: Long = 0)
     private val peers = linkedMapOf<WebSocket, Presence>()
     private var order = 0L
-    private var recipient: WebSocket? = null
+    @Volatile private var recipient: WebSocket? = null
+    fun captureRecipient(): WebSocket? = if (!closed) recipient?.takeIf { it.isOpen } else null
+    fun acceptScan(scan: ScanEvent, owner: WebSocket) {
+        if (closed) return
+        reconcile()
+        if (recipient !== owner) return
+        if (!app.queue.insert(scan)) return
+        app.updateCount()
+        pump()
+    }
     private var leaseCheck: ScheduledFuture<*>? = null
     private var publishedCount = 0
     private var publishedActive = false
@@ -78,7 +87,7 @@ class LocalScannerServer(
                     ready = true
                     app.main.post { if (!closed) onReady() }
                     leaseCheck = app.io.scheduleWithFixedDelay({
-                        if (!closed && reconcile()) pump()
+                        if (!closed) pump()
                     }, 1, 1, TimeUnit.SECONDS)
                 }
             }
@@ -238,7 +247,7 @@ class LocalScannerServer(
     }
 
     // All methods below are confined to app.io. Newest activation wins; a hidden,
-    // disconnected or frozen page loses its subscription. A handoff never deletes SQLite rows.
+    // disconnected or frozen page loses its subscription. A handoff discards the previous recipient's RAM queue.
     private fun reconcile(): Boolean {
         val now = System.nanoTime()
         peers.entries.removeAll { !it.key.isOpen }
@@ -251,6 +260,8 @@ class LocalScannerServer(
             val previous = recipient
             recipient = null
             resetDelivery()
+            app.queue.clear()
+            app.updateCount()
             if (previous != null && previous.isOpen && peers.containsKey(previous)) {
                 if (!subscription(previous, false)) peers.remove(previous)
             }
@@ -273,10 +284,16 @@ class LocalScannerServer(
         app.main.post { if (!closed) onClients(count, active) }
     }
 
-    // Called from the same executor after a successful SQLite insert.
+    // Called on the protocol executor.
     fun pump() {
         if (closed || !ready) return
         reconcile()
+        while (app.queue.expired()) {
+            val expired = app.queue.first() ?: break
+            resetDelivery()
+            app.queue.acknowledge(expired.id)
+            app.updateCount()
+        }
         if (inFlight != null || retry != null) return
         val conn = recipient ?: return
         try {
@@ -301,7 +318,7 @@ class LocalScannerServer(
         // Retry with the SAME event id; page must deduplicate. Check the lease first.
         retry = app.io.schedule({
             retry = null
-            if (reconcile()) pump() else deliver(conn, scan)
+            if (reconcile() || app.queue.expired()) pump() else deliver(conn, scan)
         }, 5, TimeUnit.SECONDS)
     }
     private fun send(conn: WebSocket, message: String): Boolean = try {
@@ -315,6 +332,7 @@ class LocalScannerServer(
         app.io.execute {
             ready = false; leaseCheck?.cancel(false); leaseCheck = null
             resetDelivery(); recipient = null; peers.clear()
+            app.queue.clear(); app.updateCount()
             app.cameraRequests.clear().forEach { id -> app.main.post { app.cancelCameraPrompt(id) } }
             try { if (started) socket.stop(1000) } catch (_: Exception) { }
             try { http?.stop() } catch (_: Exception) { }

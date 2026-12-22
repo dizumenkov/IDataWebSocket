@@ -91,7 +91,7 @@ class MainActivity : Activity() {
         stop = button("Остановить сервис") { requestStop() }
         endpoints = label("", 15f)
         open = button("Открыть тестовую страницу в Chrome") { openChrome() }
-        label("Сканы сохраняются в SQLite, если нет активной страницы Chrome. Не закрывайте сервис через принудительную остановку.")
+        label("Сканы принимаются только при активной подписке WebSocket. Временная очередь RAM очищается при смене получателя.")
         label("Обычная камера", 20f)
         cameraPermissionStatus = label("")
         cameraGrant = button("Разрешить использование камеры") {

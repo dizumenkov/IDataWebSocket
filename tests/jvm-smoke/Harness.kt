@@ -9,6 +9,9 @@ class ScanEvent(val id:String, val text:String) {
 }
 class Queue {
     private val scans=mutableListOf(ScanEvent("one","4601234567890"),ScanEvent("two","4601234567890"),ScanEvent("three","123"))
+    fun insert(scan: ScanEvent): Boolean = scans.add(scan)
+    fun expired() = false
+    fun clear() { scans.clear() }
     fun first() = scans.firstOrNull()
     fun acknowledge(id:String) { check(scans.first().id==id); scans.removeAt(0) }
 }
