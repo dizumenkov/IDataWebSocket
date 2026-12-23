@@ -16,5 +16,5 @@ class JSONObject() {
     fun put(key: String, value: Any): JSONObject { fields[key] = value; return this }
     fun opt(key: String): Any? = fields[key]
     fun optString(key: String): String = fields[key] as? String ?: ""
-    override fun toString() = fields.entries.joinToString(",", "{", "}") { (k,v) -> "\"$k\":" + if (v is Number || v is Boolean) "$v" else "\"$v\"" }
+    override fun toString() = fields.entries.joinToString(",", "{", "}") { (k,v) -> "\"$k\":" + if (v is Number || v is Boolean || v is JSONObject) "$v" else "\"$v\"" }
 }

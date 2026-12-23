@@ -74,7 +74,7 @@ async def test(proc):
         await ack(c,'two'); await expect(c,'barcode',id='three')
         # Same ID retried at 5s; after 8s presence lease expires even if socket still open.
         retry = json.loads(await asyncio.wait_for(c.recv(),6)); assert retry['id']=='three', retry
-        expired = json.loads(await asyncio.wait_for(c.recv(),5)); assert expired=={'type':'subscription','active':False}, expired
+        expired = json.loads(await asyncio.wait_for(c.recv(),5)); assert expired['type']=='subscription' and expired['active'] is False, expired
         await ack(c,'three'); await silent(c)
         await presence(a,True); await expect(a,'subscription',active=True); await expect(a,'barcode',id='three')
         await ack(a,'three'); await silent(a)
@@ -125,7 +125,7 @@ if __name__ == '__main__':
         jar = pathlib.Path(tmp)/'smoke.jar'
         subprocess.run(['javac','-d',str(classes),str(HERE/'NanoHTTPD.java')],check=True)
         cp = os.pathsep.join((str(classes),CP))
-        subprocess.run(['kotlinc',str(SRC/'LocalScannerServer.kt'),str(SRC/'ScannerConfig.kt'),str(SRC/'CameraRequests.kt'),str(HERE/'Harness.kt'),str(HERE/'JSONObject.kt'),'-classpath',cp,'-include-runtime','-d',str(jar)],check=True)
+        subprocess.run(['kotlinc',str(SRC/'LocalScannerServer.kt'),str(SRC/'ScannerConfig.kt'),str(SRC/'CameraRequests.kt'),str(SRC/'ButtonPolicy.kt'),str(HERE/'Harness.kt'),str(HERE/'JSONObject.kt'),'-classpath',cp,'-include-runtime','-d',str(jar)],check=True)
         proc = subprocess.Popen(['java','-cp',os.pathsep.join((str(jar),cp)),'com.example.idatawebview.HarnessKt'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
         try:
             assert proc.stdout.readline().strip() == 'READY'

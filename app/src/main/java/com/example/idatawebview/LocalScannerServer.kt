@@ -46,7 +46,71 @@ class LocalScannerServer(
 ) {
     @Volatile private var closed = false
     // All mutable protocol state is confined to app.io.
-    private data class Presence(var order: Long = 0, var renewedAt: Long = 0)
+    private data class Presence(var order: Long = 0, var renewedAt: Long = 0,
+        var buttonRequest: ButtonRequest = ButtonRequest(), var advertisedButtons: Map<String, String>? = null)
+    // The main-thread AccessibilityService uses only this immutable lease, never peers or the scan FIFO.
+    private data class ButtonLease(val conn: WebSocket, val renewedAt: Long, val request: ButtonRequest,
+        val modes: Map<String, String>)
+    private val buttonLock = Any()
+    private var buttonLease: ButtonLease? = null
+
+    private fun clearButtonLease() = synchronized(buttonLock) { buttonLease = null }
+    private fun effectiveButtons(request: ButtonRequest): Map<String, String> =
+        ButtonPolicy.effective(request, app.buttonOptions(), app.buttonsPermissionGranted() && app.hardwareKeyboard())
+    private fun buttonJson(modes: Map<String, String>) = JSONObject().apply {
+        modes.forEach { (group, mode) -> put(group, mode) }
+    }
+    private fun parseButtonRequest(raw: Any?): ButtonRequest? {
+        return when (raw) {
+            null -> ButtonRequest()
+            false -> ButtonRequest("off")
+            true -> ButtonRequest("local")
+            is JSONObject -> {
+                val profile = mutableMapOf<String, String>()
+                for (group in ButtonPolicy.groups) {
+                    val value = raw.opt(group) ?: continue
+                    if (value !is String || value !in ButtonPolicy.modes) return null
+                    profile[group] = value
+                }
+                ButtonRequest("explicit", profile)
+            }
+            else -> null
+        }
+    }
+    private fun refreshButtonLease() {
+        val conn = recipient
+        val state = conn?.let { peers[it] }
+        if (closed || conn == null || state == null || !conn.isOpen) {
+            clearButtonLease(); return
+        }
+        val modes = effectiveButtons(state.buttonRequest)
+        synchronized(buttonLock) {
+            if (closed) { buttonLease = null; return }
+            if (state.advertisedButtons != modes) {
+                buttonLease = null
+                if (!subscription(conn, true, modes)) return
+            }
+            buttonLease = if (modes.values.any { it != "off" })
+                ButtonLease(conn, state.renewedAt, state.buttonRequest, modes) else null
+        }
+    }
+
+    internal fun dispatchButton(event: ButtonEvent): Boolean = synchronized(buttonLock) {
+        val lease = buttonLease ?: return@synchronized false
+        val conn = lease.conn
+        if (closed || recipient !== conn || !conn.isOpen ||
+            System.nanoTime() - lease.renewedAt >= leaseNanos) return@synchronized false
+        val mode = lease.modes[event.group] ?: return@synchronized false
+        if (mode == "off" || effectiveButtons(lease.request)[event.group] != mode) return@synchronized false
+        // Best effort only; never queue/retry or block a key on transport backpressure.
+        if (conn.hasBufferedData()) return@synchronized false
+        val blocked = mode == "block"
+        val json = JSONObject().put("type", "buttons").put("group", event.group)
+            .put("keyCode", event.keyCode).put("keyName", event.keyName).put("scanCode", event.scanCode)
+            .put("action", event.action).put("repeatCount", event.repeatCount).put("blocked", blocked)
+            .put("source", "accessibility").put("receivedAt", event.receivedAt)
+        send(conn, json.toString()) && blocked
+    }
     private val peers = linkedMapOf<WebSocket, Presence>()
     private var order = 0L
     @Volatile private var recipient: WebSocket? = null
@@ -115,7 +179,7 @@ class LocalScannerServer(
                 if (send(conn, JSONObject().put("type", "ready").put("protocol", 2)
                         .put("heartbeatMs", 2000).put("leaseMs", 8000).put("cameraScan", app.cameraAvailable())
                         .put("cameraAutoLaunch", app.cameraAutoLaunchReady())
-                        .put("servicesQuery", true).toString())) {
+                        .put("servicesQuery", true).put("buttonsSubscription", true).toString())) {
                     peers[conn] = Presence()
                     publishClients()
                 }
@@ -145,6 +209,7 @@ class LocalScannerServer(
     }
 
     fun start() {
+        app.attachButtonServer(this)
         app.io.execute {
             if (closed) return@execute
             try {
@@ -181,11 +246,21 @@ class LocalScannerServer(
                     .put("hardwareScan", ready && !closed && config.isValid)
                     .put("cameraScan", camera)
                     .put("cameraPermissionGranted", app.cameraPermissionGranted())
-                    .put("cameraAutoLaunch", camera && app.cameraAutoLaunchReady()).toString())
+                    .put("cameraAutoLaunch", camera && app.cameraAutoLaunchReady())
+                    .put("buttons", app.buttonOptions().enabled && app.buttonsPermissionGranted() && app.hardwareKeyboard())
+                    .put("buttonsPermissionGranted", app.buttonsPermissionGranted())
+                    .put("buttonsSource", if (app.buttonsPermissionGranted()) "accessibility" else "none")
+                    .put("hardwareKeyboard", app.hardwareKeyboard()).toString())
             }
             "presence" -> {
                 val active = json.opt("active") as? Boolean
                 if (active == null) { conn.close(1008, "Boolean active required"); return }
+                val requested = parseButtonRequest(json.opt("buttons"))
+                if (requested == null) { conn.close(1008, "Invalid buttons profile"); return }
+                if (conn === recipient) clearButtonLease()
+                val nextRequest = if (active) requested else ButtonRequest("off")
+                if (state.buttonRequest != nextRequest) state.advertisedButtons = null
+                state.buttonRequest = nextRequest
                 val now = System.nanoTime()
                 if (active) {
                     // A heartbeat renews the lease, but does not steal focus from a newer page.
@@ -285,6 +360,7 @@ class LocalScannerServer(
             if (recipient === next) break
             changed = true
             val previous = recipient
+            clearButtonLease()
             recipient = null
             resetDelivery()
             app.queue.clear()
@@ -297,12 +373,19 @@ class LocalScannerServer(
             peers.remove(next)
         }
         reconcileCamera()
+        refreshButtonLease()
         publishClients()
         return changed
     }
 
-    private fun subscription(conn: WebSocket, active: Boolean) =
-        send(conn, JSONObject().put("type", "subscription").put("active", active).toString())
+    private fun subscription(conn: WebSocket, active: Boolean,
+        modes: Map<String, String> = if (active) effectiveButtons(peers[conn]?.buttonRequest ?: ButtonRequest())
+            else ButtonPolicy.off): Boolean {
+        val sent = send(conn, JSONObject().put("type", "subscription").put("active", active)
+            .put("buttons", buttonJson(modes)).toString())
+        if (sent) peers[conn]?.advertisedButtons = modes
+        return sent
+    }
 
     private fun publishClients() {
         val count = peers.size
@@ -360,6 +443,8 @@ class LocalScannerServer(
     }
     fun shutdown() {
         closed = true
+        clearButtonLease()
+        app.detachButtonServer(this)
         app.io.execute {
             ready = false; leaseCheck?.cancel(false); leaseCheck = null
             resetDelivery(); recipient = null; peers.clear()

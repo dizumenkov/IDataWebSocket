@@ -21,6 +21,11 @@ class ScannerApplication {
     val io=Executors.newSingleThreadScheduledExecutor()
     val main=Main(); val assets=Assets(); val queue=Queue()
     internal val cameraRequests=CameraRequests()
+    internal fun buttonOptions() = ButtonOptions()
+    internal fun buttonsPermissionGranted() = false
+    internal fun hardwareKeyboard() = false
+    internal fun attachButtonServer(server: LocalScannerServer) {}
+    internal fun detachButtonServer(server: LocalScannerServer) {}
     @Volatile var cameraPresent = true
     @Volatile var cameraPermission = true
     @Volatile var cameraAuto = true

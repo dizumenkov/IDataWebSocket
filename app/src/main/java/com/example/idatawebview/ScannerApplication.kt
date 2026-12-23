@@ -24,6 +24,11 @@ class ScannerApplication : Application() {
     val prefs by lazy { ScannerPrefs(this) }
     val queue by lazy { ScanQueue() }
     internal val cameraRequests = CameraRequests()
+    internal fun buttonOptions() = prefs.buttonOptions()
+    internal fun buttonsPermissionGranted() = ButtonDispatcher.connected
+    internal fun hardwareKeyboard() = ButtonGroups.hardwareKeyboard()
+    internal fun attachButtonServer(server: LocalScannerServer) = ButtonDispatcher.attach(server)
+    internal fun detachButtonServer(server: LocalScannerServer) = ButtonDispatcher.detach(server)
     fun cameraAvailable() = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
 
     fun cameraPermissionGranted() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED

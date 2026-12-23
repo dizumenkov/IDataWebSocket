@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -38,6 +40,7 @@ class MainActivity : Activity() {
     private lateinit var cameraBeep: CheckBox
     private lateinit var cameraTimeout: EditText
     private lateinit var cameraSave: Button
+    private lateinit var buttonPermissionStatus: TextView
     private var cameraLoaded = false
     private var cameraSaving = false
     private var config: ScannerConfig? = null
@@ -117,6 +120,55 @@ class MainActivity : Activity() {
         cameraTimeout = field("Тайм-аут камеры (5–120 секунд)", "60", true)
         cameraSave = button("Сохранить настройки камеры") { saveCameraSettings() }
         label("Камера автоматически закрывается после результата. Для автоматического открытия разрешите камеру и отображение поверх других приложений. Включайте автоматический режим только на доверенном ТСД: локальный WebSocket без авторизации.")
+        label("Передаваемые кнопки", 20f)
+        buttonPermissionStatus = label("")
+        label("Разрешайте только на доверенном устройстве. Локальный WebSocket без авторизации. Текст, цифры и защищённые системные клавиши не передаются.")
+        val buttons = app.buttonOptions()
+        val buttonEnabled = CheckBox(this).apply { text = "Разрешить передачу кнопок"; isChecked = buttons.enabled; root.addView(this) }
+        val buttonAuto = CheckBox(this).apply { text = "Автоматическая подписка по локальному профилю"; isChecked = buttons.automatic; root.addView(this) }
+        val buttonBlock = CheckBox(this).apply { text = "Разрешить блокировку кнопок"; isChecked = buttons.allowBlock; root.addView(this) }
+        val packages = field("Разрешённые активные приложения (имена пакетов через запятую)", "com.android.chrome")
+        packages.setText(buttons.allowedPackages.sorted().joinToString(", "))
+        val buttonNames = listOf("F1–F12", "Программируемые", "Навигация", "Подтверждение", "Триггеры сканирования (адаптер не настроен)", "Громкость")
+        val modes = listOf("off", "pass", "block")
+        val selectors = ButtonPolicy.groups.zip(buttonNames).associate { (group, name) ->
+            label(name)
+            val spinner = Spinner(this).apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                    listOf("Выкл. (off)", "Передача (pass)", "Блокировка (block)"))
+                setSelection(modes.indexOf(buttons.profile[group]).coerceAtLeast(0))
+                isEnabled = group in ButtonPolicy.supported
+                root.addView(this)
+            }
+            group to spinner
+        }
+        button("Сохранить настройки кнопок") {
+            val allowed = packages.text.toString().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            val packagePattern = Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+")
+            if (allowed.any { !packagePattern.matches(it) } || (buttonEnabled.isChecked && allowed.isEmpty())) {
+                Toast.makeText(this, "Укажите корректные имена пакетов приложений.", Toast.LENGTH_LONG).show()
+            } else {
+                val next = ButtonOptions(buttonEnabled.isChecked, buttonAuto.isChecked, buttonBlock.isChecked,
+                    selectors.mapValues { (group, spinner) ->
+                        if (group in ButtonPolicy.supported) modes[spinner.selectedItemPosition.coerceIn(0, 2)] else "off"
+                    }, allowed)
+                app.io.execute {
+                    try {
+                        app.prefs.saveButtonOptions(next)
+                        app.main.post { if (!destroyed) {
+                            renderButtonPermission()
+                            Toast.makeText(this, "Настройки кнопок сохранены.", Toast.LENGTH_SHORT).show()
+                        } }
+                    } catch (e: Exception) { app.reportError("Не удалось сохранить настройки кнопок.", e) }
+                }
+            }
+        }
+        button("Открыть специальные возможности Android") {
+            app.startMinimize.cancel()
+            try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            catch (_: RuntimeException) { Toast.makeText(this, "Откройте специальные возможности Android вручную.", Toast.LENGTH_LONG).show() }
+        }
+        label("Включите службу «МясКо Scan — аппаратные кнопки» и вернитесь в разрешённое приложение. Поддержка нестандартных триггеров зависит от производителя ТСД.")
         setContentView(scroll)
         ViewCompat.requestApplyInsets(scroll)
         render()
@@ -156,6 +208,12 @@ class MainActivity : Activity() {
         open.isEnabled = app.serviceRunning && !saving && !app.startRequested && config != null
         endpoints.text = config?.let { "WebSocket: ws://127.0.0.1:${it.port}/scan\nСтраница: ${it.pageOrigin}/scanner-test.html" } ?: ""
         renderCamera()
+        renderButtonPermission()
+    }
+
+    private fun renderButtonPermission() {
+        buttonPermissionStatus.text = "Служба Android: " + (if (app.buttonsPermissionGranted()) "подключена" else "не подключена") +
+            "\nФизическая клавиатура: " + (if (app.hardwareKeyboard()) "обнаружена" else "не обнаружена")
     }
 
     private fun renderCamera() {
@@ -311,6 +369,7 @@ class MainActivity : Activity() {
         super.onResume()
         resumed = true
         renderCamera() // Refresh after returning from the overlay settings screen.
+        renderButtonPermission()
         launchPending()
         maybeAutoStart()
         maybeMinimize()

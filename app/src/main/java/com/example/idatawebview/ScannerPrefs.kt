@@ -31,6 +31,26 @@ class ScannerPrefs(context: Context) {
             "Не удалось сохранить настройки камеры."
         }
     }
+    @Synchronized internal fun buttonOptions(): ButtonOptions {
+        val defaults = ButtonPolicy.defaults
+        return ButtonOptions(
+            enabled = prefs.getBoolean("buttons_enabled", false),
+            automatic = prefs.getBoolean("buttons_auto", false),
+            allowBlock = prefs.getBoolean("buttons_block", false),
+            profile = ButtonPolicy.groups.associateWith { group ->
+                prefs.getString("buttons_mode_$group", defaults[group])?.takeIf { it in ButtonPolicy.modes } ?: "off"
+            },
+            allowedPackages = prefs.getStringSet("buttons_packages", setOf("com.android.chrome"))?.toSet() ?: emptySet()
+        )
+    }
+    @Synchronized internal fun saveButtonOptions(options: ButtonOptions) {
+        val edit = prefs.edit().putBoolean("buttons_enabled", options.enabled)
+            .putBoolean("buttons_auto", options.automatic).putBoolean("buttons_block", options.allowBlock)
+            .putStringSet("buttons_packages", options.allowedPackages)
+        ButtonPolicy.groups.forEach { group -> edit.putString("buttons_mode_$group",
+            options.profile[group]?.takeIf { it in ButtonPolicy.modes } ?: "off") }
+        check(edit.commit()) { "Не удалось сохранить настройки кнопок." }
+    }
     fun setEnabled(enabled: Boolean) {
         check(prefs.edit().putBoolean("enabled", enabled).commit()) {
             "Не удалось сохранить состояние приёма."

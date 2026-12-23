@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">МясКо Scan</string>
+    <string name="button_service_name">МясКо Scan — аппаратные кнопки</string>
+    <string name="button_service_description">Передача разрешённых функциональных кнопок активному локальному WebSocket-подписчику. Служба не читает текст и содержимое окон. Включайте только на доверенном устройстве.</string>
 </resources>
