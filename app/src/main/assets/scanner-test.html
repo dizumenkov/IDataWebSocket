@@ -21,6 +21,17 @@
 <div class="status" id="servicesStatus" role="status">Нет связи с сервисом</div>
 <div class="buttons"><button id="servicesRefresh" disabled>Обновить доступность</button></div>
 <p class="muted">Аппаратный приём означает готовность BroadcastReceiver, а не обнаружение физического сканера. Камера может требовать разрешения и ручного открытия.</p></section>
+<section aria-labelledby="buttons-title"><h2 id="buttons-title">Аппаратные кнопки</h2>
+<div class="status" id="buttonsStatus" role="status">Нет подписки</div>
+<label for="buttonsProfile">Профиль</label><select id="buttonsProfile"><option value="off">Выключить</option><option value="local">Локальный профиль</option><option value="custom">Выбор групп</option></select>
+<label for="button_function">F1–F12</label><select id="button_function"><option value="off">off</option><option value="pass">pass</option><option value="block">block</option></select>
+<label for="button_programmable">Программируемые</label><select id="button_programmable"><option value="off">off</option><option value="pass">pass</option><option value="block">block</option></select>
+<label for="button_navigation">Навигация</label><select id="button_navigation"><option value="off">off</option><option value="pass">pass</option><option value="block">block</option></select>
+<label for="button_confirmation">Подтверждение</label><select id="button_confirmation"><option value="off">off</option><option value="pass">pass</option><option value="block">block</option></select>
+<label for="button_scan">Сканирование (нужен адаптер)</label><select id="button_scan"><option value="off">off</option><option value="pass">pass</option><option value="block">block</option></select>
+<label for="button_volume">Громкость</label><select id="button_volume"><option value="off">off</option><option value="pass">pass</option><option value="block">block</option></select>
+<div class="buttons"><button id="buttonsApply">Применить</button><button id="buttonsClear">Очистить журнал кнопок</button></div>
+<p class="muted">События только от разрешённых физических кнопок, без хранения на диске. Блокировка требует локального разрешения.</p><pre id="buttonsLog" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></section>
 <section aria-labelledby="camera-title"><h2 id="camera-title">Сканирование обычной камерой</h2>
 <div class="status" id="cameraStatus" role="status">Ожидание активной подписки</div>
 <div class="buttons"><button class="primary" id="cameraRequest" disabled>Сканировать камерой</button><a id="cameraLaunch" class="camera-link" hidden>Открыть камеру</a><button id="cameraCancel" disabled>Отменить запрос</button></div>
@@ -40,6 +51,32 @@ let retryTimer = null, readyTimer = null, heartbeatTimer = null, attempt = 0;
 let suspended = false, presenceSent = null, subscribed = false, tabCount = 0;
 const HEARTBEAT_MS = 2000;
 let servicesQuery = false, servicesId = null, servicesTimer = null;
+const buttonGroups = ['function','programmable','navigation','confirmation','scan','volume'];
+const buttonModes = ['off','pass','block'];
+let buttonsSupported = false, effectiveButtons = {}, buttonJournal = [], appliedButtons = false;
+function requestedButtons() {
+  if ($('buttonsProfile').value === 'local') return true;
+  if ($('buttonsProfile').value !== 'custom') return false;
+  return Object.fromEntries(buttonGroups.map(g => [g, buttonModes.includes($('button_'+g).value) ? $('button_'+g).value : 'off']));
+}
+function buttonsStatus() {
+  $('buttonsStatus').textContent = !serverReady ? 'Нет связи' : !buttonsSupported ? 'Сервер не поддерживает кнопки' :
+    !subscribed || !isActivePage() ? 'Нет активной подписки' :
+    buttonGroups.map(g => g + ': ' + (effectiveButtons[g] || 'off')).join(' · ');
+  $('buttonsApply').disabled = !serverReady || !buttonsSupported;
+}
+function resetButtons() { buttonsSupported = false; effectiveButtons = {}; buttonsStatus(); }
+function handleButton(msg, ws) {
+  if (!buttonsSupported || !mayReceive(ws) || !buttonGroups.includes(msg.group) ||
+      !['pass','block'].includes(effectiveButtons[msg.group]) || !['down','up'].includes(msg.action) ||
+      typeof msg.keyName !== 'string' || !Number.isInteger(msg.keyCode) ||
+      !Number.isInteger(msg.scanCode) || !Number.isInteger(msg.repeatCount) ||
+      typeof msg.blocked !== 'boolean' || msg.source !== 'accessibility') return;
+  buttonJournal.unshift(msg.keyName + ' · ' + msg.keyCode + '/' + msg.scanCode + ' · ' + msg.action +
+    ' · repeat=' + msg.repeatCount + ' · ' + (msg.blocked ? 'block' : 'pass'));
+  buttonJournal = buttonJournal.slice(0, 40);
+  $('buttonsLog').textContent = buttonJournal.join('\n');
+}
 let cameraSupported = false, cameraId = null, cameraPhase = '', cameraMessage = '', cameraAutoLaunching = false;
 const cameraKey = 'myasko.camera.pending.v1';
 const cameraIdValid = id => typeof id === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(id);
@@ -78,7 +115,11 @@ function handleServices(msg) {
   const camera = !msg.cameraScan ? 'недоступна' :
     (msg.cameraAutoLaunch ? 'автооткрытие подготовлено' :
       (msg.cameraPermissionGranted ? 'ручное открытие' : 'требуется разрешение CAMERA'));
-  finishServices('Аппаратный скан: ' + hardware + ' · Камера: ' + camera);
+  const buttons = typeof msg.buttons !== 'boolean' ? '' :
+    ' · Кнопки: ' + (msg.buttons ? 'доступны' : 'недоступны') +
+    ' · Accessibility: ' + (msg.buttonsPermissionGranted ? 'подключена' : 'нет') +
+    ' · Физическая клавиатура: ' + (msg.hardwareKeyboard ? 'есть' : 'нет');
+  finishServices('Аппаратный скан: ' + hardware + ' · Камера: ' + camera + buttons);
 }
 function rememberCamera(id) {
   cameraId = id;
@@ -218,7 +259,7 @@ function saveAndAck(scan, ws) {
 function clearHeartbeat() { clearTimeout(heartbeatTimer); heartbeatTimer = null; }
 function clearTimers() { clearTimeout(retryTimer); clearTimeout(readyTimer); retryTimer = readyTimer = null; clearHeartbeat(); }
 function presenceStatus() {
-  cameraControls();
+  cameraControls(); buttonsStatus();
   if (!serverReady) return;
   if (!isActivePage()) setStatus('Подключено · страница неактивна, приём приостановлен');
   else if (subscribed) setStatus('Подключено · активная страница, ожидаем сканирование', 'ready');
@@ -229,9 +270,13 @@ function syncPresence(force = false) {
   const ws = socket;
   if (!desired || !serverReady || !ws || ws.readyState !== WebSocket.OPEN) return;
   const active = isActivePage();
-  if (active !== presenceSent) subscribed = false;
+  if (active !== presenceSent) { subscribed = false; effectiveButtons = {}; }
   if (force || active !== presenceSent) {
-    try { ws.send(JSON.stringify({type:'presence', active})); presenceSent = active; }
+    try {
+      const message = {type:'presence', active};
+      if (buttonsSupported) message.buttons = active ? appliedButtons : false;
+      ws.send(JSON.stringify(message)); presenceSent = active;
+    }
     catch (e) { ws.close(); return; }
   }
   presenceStatus();
@@ -246,7 +291,7 @@ function scheduleReconnect() {
 }
 function connect() {
   if (!desired || socket || suspended || document.visibilityState !== 'visible') return;
-  serverReady = false; subscribed = false; presenceSent = null; cameraSupported = false; cameraControls(); resetServices();
+  serverReady = false; subscribed = false; presenceSent = null; cameraSupported = false; cameraControls(); resetServices(); resetButtons();
   setStatus('Подключение…');
   let ws;
   try { ws = new WebSocket(activeUrl); }
@@ -268,6 +313,7 @@ function connect() {
       }
       serverReady = true; cameraSupported = msg.cameraScan === true; attempt = 0; clearTimeout(readyTimer); readyTimer = null;
       servicesQuery = msg.servicesQuery === true;
+      buttonsSupported = msg.buttonsSubscription === true;
       setNotice(''); syncPresence(true);
       if (servicesQuery) requestServices();
       else finishServices('Сервер не поддерживает запрос доступности. Обновите МясКо Scan.');
@@ -275,9 +321,12 @@ function connect() {
       handleServices(msg);
     } else if (serverReady && msg && msg.type === 'subscription') {
       subscribed = msg.active === true && presenceSent === true && isActivePage();
+      effectiveButtons = subscribed && buttonsSupported && msg.buttons ? msg.buttons : {};
       presenceStatus(); if (subscribed) pollCamera();
     } else if (serverReady && msg && (msg.type === 'camera_status' || msg.type === 'camera_result')) {
       handleCamera(msg, ws);
+    } else if (serverReady && msg && msg.type === 'buttons') {
+      handleButton(msg, ws);
     } else if (serverReady && msg && msg.type === 'barcode') {
       // A scan already in transit may arrive after the tab becomes hidden.
       // Never process or acknowledge it in an inactive tab; Android keeps it queued.
@@ -288,7 +337,7 @@ function connect() {
   ws.onerror = () => { if (socket === ws) setNotice('Проверьте, что сервис запущен, Chrome имеет доступ к локальному устройству.'); };
   ws.onclose = event => {
     if (socket !== ws) return;
-    socket = null; serverReady = false; subscribed = false; presenceSent = null; cameraSupported = false; cameraControls(); resetServices();
+    socket = null; serverReady = false; subscribed = false; presenceSent = null; cameraSupported = false; cameraControls(); resetServices(); resetButtons();
     clearTimeout(readyTimer); readyTimer = null; clearHeartbeat();
     if (!desired) return;
     if (event.code === 1008) {
@@ -302,7 +351,7 @@ function closeTransport() {
   if (ws && serverReady && presenceSent === true && ws.readyState === WebSocket.OPEN) {
     try { ws.send(JSON.stringify({type:'presence', active:false})); } catch (e) {}
   }
-  socket = null; serverReady = false; subscribed = false; presenceSent = null; cameraSupported = false; cameraControls(); resetServices();
+  socket = null; serverReady = false; subscribed = false; presenceSent = null; cameraSupported = false; cameraControls(); resetServices(); resetButtons();
   if (ws) ws.close();
 }
 function stop() {
@@ -320,6 +369,13 @@ function start() {
   }
   activeUrl = parsed.href; attempt = 0; desired = true; setNotice(''); controls(); connect();
 }
+$('buttonsApply').onclick = () => {
+  const next = requestedButtons();
+  if (JSON.stringify(next) !== JSON.stringify(appliedButtons)) {
+    appliedButtons = next; effectiveButtons = {}; syncPresence(true);
+  }
+};
+$('buttonsClear').onclick = () => { buttonJournal = []; $('buttonsLog').textContent = ''; };
 $('servicesRefresh').onclick = requestServices;
 $('cameraRequest').onclick = startCamera;
 $('cameraCancel').onclick = () => sendCamera('camera_cancel');

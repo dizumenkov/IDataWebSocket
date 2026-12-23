@@ -377,6 +377,7 @@ export function createMyaskoScanClient({
   processScan,
   onState = () => {},
   onCameraState = () => {},
+  onButtons = () => {},
   cameraStorageKey = 'myasko.camera.pending.v1'
 } = {}) {
   if (typeof processScan !== 'function') {
@@ -389,6 +390,34 @@ export function createMyaskoScanClient({
   let heartbeatMs = 2000, attempts = 0;
   let heartbeat = null, reconnect = null, handshake = null;
   let servicesQuerySupported = false, pendingServices = null;
+  const buttonGroups = ['function','programmable','navigation','confirmation','scan','volume'];
+  const buttonModes = ['off','pass','block'];
+  const offButtons = () => Object.fromEntries(buttonGroups.map(group => [group, 'off']));
+  let buttonsSupported = false, requestedButtons, effectiveButtons = offButtons();
+  function getButtons() { return socket && mayReceive(socket) ? {...effectiveButtons} : offButtons(); }
+  function setButtons(profile) {
+    if (profile !== undefined && typeof profile !== 'boolean') {
+      if (!profile || typeof profile !== 'object' || Array.isArray(profile) ||
+          Object.entries(profile).some(([g, m]) => !buttonGroups.includes(g) || !buttonModes.includes(m))) {
+        throw new TypeError('Invalid buttons profile');
+      }
+      profile = Object.fromEntries(buttonGroups.map(g => [g, profile[g] ?? 'off']));
+    }
+    if (JSON.stringify(profile) === JSON.stringify(requestedButtons)) return;
+    requestedButtons = profile;
+    effectiveButtons = offButtons();
+    if (buttonsSupported) syncPresence(true);
+  }
+  function resetButtons() { buttonsSupported = false; effectiveButtons = offButtons(); }
+  function handleButtons(ws, m) {
+    if (!buttonsSupported || !mayReceive(ws) || !buttonGroups.includes(m.group) ||
+        effectiveButtons[m.group] === 'off' || !['down','up'].includes(m.action) ||
+        !Number.isInteger(m.keyCode) || !Number.isInteger(m.scanCode) ||
+        !Number.isInteger(m.repeatCount) || m.repeatCount < 0 ||
+        typeof m.keyName !== 'string' || typeof m.blocked !== 'boolean' ||
+        m.source !== 'accessibility' || !Number.isFinite(m.receivedAt)) return;
+    try { onButtons(m); } catch (e) { onState('processing-error', e); }
+  }
   let cameraSupported = false, cameraId = null, cameraPhase = 'idle', cameraCode = null, cameraAutoLaunching = false;
   const validCameraId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(id);
   try { const id = sessionStorage.getItem(cameraStorageKey); if (validCameraId(id)) cameraId = id; } catch (_) {}
@@ -446,7 +475,16 @@ export function createMyaskoScanClient({
     }
     pendingServices = null;
     clearTimeout(pending.timer);
-    pending.resolve({ hardwareScan, cameraScan, cameraPermissionGranted, cameraAutoLaunch });
+    const values = { hardwareScan, cameraScan, cameraPermissionGranted, cameraAutoLaunch };
+    if (buttonsSupported) {
+      const { buttons, buttonsPermissionGranted, buttonsSource, hardwareKeyboard } = m;
+      if (![buttons, buttonsPermissionGranted, hardwareKeyboard].every(v => typeof v === 'boolean') ||
+          !['accessibility','none'].includes(buttonsSource)) {
+        pending.reject(new Error('invalid_services_response')); return;
+      }
+      Object.assign(values, { buttons, buttonsPermissionGranted, buttonsSource, hardwareKeyboard });
+    }
+    pending.resolve(values);
   }
 
   function rememberCamera(id) {
@@ -519,7 +557,7 @@ export function createMyaskoScanClient({
       send(ws, { type: 'presence', active: false });
     }
     socket = null; ready = false; subscribed = false; sentPresence = null; cameraSupported = false;
-    servicesQuerySupported = false; rejectServices('services_disconnected');
+    servicesQuerySupported = false; resetButtons(); rejectServices('services_disconnected');
     notifyCamera(); if (ws) ws.close();
   }
 
@@ -535,9 +573,11 @@ export function createMyaskoScanClient({
     const ws = socket;
     if (!ws || !current(ws) || !ready || ws.readyState !== WebSocket.OPEN) return;
     const value = active();
-    if (value !== sentPresence) subscribed = false;
+    if (value !== sentPresence) { subscribed = false; effectiveButtons = offButtons(); }
     if (force || value !== sentPresence) {
-      if (!send(ws, { type: 'presence', active: value })) return;
+      const message = { type: 'presence', active: value };
+      if (buttonsSupported && requestedButtons !== undefined) message.buttons = value ? requestedButtons : false;
+      if (!send(ws, message)) return;
       sentPresence = value;
     }
     reportSubscription();
@@ -611,15 +651,21 @@ export function createMyaskoScanClient({
         heartbeatMs = m.heartbeatMs;
         ready = true; cameraSupported = m.cameraScan === true; attempts = 0;
         servicesQuerySupported = m.servicesQuery === true;
+        buttonsSupported = m.buttonsSubscription === true;
         clearTimeout(handshake); handshake = null;
         syncPresence(true);
       } else if (ready && m?.type === 'services') {
         handleServices(m);
       } else if (ready && m?.type === 'subscription') {
         subscribed = m.active === true && sentPresence === true && active();
+        effectiveButtons = subscribed && buttonsSupported && m.buttons
+          ? Object.fromEntries(buttonGroups.map(g => [g, buttonModes.includes(m.buttons[g]) ? m.buttons[g] : 'off']))
+          : offButtons();
         reportSubscription(); if (subscribed) pollCamera();
       } else if (ready && ['camera_status','camera_result'].includes(m?.type)) {
         void handleCamera(ws, m);
+      } else if (ready && m?.type === 'buttons') {
+        handleButtons(ws, m);
       } else if (ready && m?.type === 'barcode') {
         if (mayReceive(ws)) void handleScan(ws, m);
         else if (!active() && sentPresence !== false) syncPresence();
@@ -631,7 +677,7 @@ export function createMyaskoScanClient({
     ws.onclose = event => {
       if (socket !== ws) return;
       socket = null; ready = false; subscribed = false; sentPresence = null; cameraSupported = false;
-      servicesQuerySupported = false; rejectServices('services_disconnected');
+      servicesQuerySupported = false; resetButtons(); rejectServices('services_disconnected');
       resetTimers(); notifyCamera();
       if ([1003, 1008, 1009].includes(event.code)) {
         enabled = false; onState('protocol-error', event.code); return;
@@ -673,7 +719,7 @@ export function createMyaskoScanClient({
     for (const [target, event, fn] of listeners) target.removeEventListener(event, fn);
   }
   notifyCamera();
-  return { start, stop, dispose, requestCamera, cancelCamera, getCameraState, getServices };
+  return { start, stop, dispose, requestCamera, cancelCamera, getCameraState, getServices, setButtons, getButtons };
 }
 ```
 
@@ -894,3 +940,20 @@ adb shell am broadcast -a com.example.idatawebview.SCAN -p com.example.idatawebv
 Историческая проверка подготовки спецификации 3.4: накопительный патч применён к отдельной распакованной копии исходного проекта; встроенный `tests/browser-contract.cjs` успешно выполнен. Референсный ES-модуль из раздела 6 прошёл проверку синтаксиса и отдельные Node.js-тесты с моделями DOM и WebSocket: handshake, активная подписка, защита от параллельного повтора, отсутствие ACK при ошибке и скрытии, позднее сообщение, восстановление страницы, очистка клиента, несовместимый протокол. Эти тесты не заменяют проверку в реальном браузере.
 
 Данный файл описывает контракт исходного кода и рекомендуемые требования принимающего веб-приложения. Проверки 3.4: `node tests/browser-contract.cjs`, `node tests/integration-module.cjs` (в том числе асинхронная WMS-обработка и отказ ACK при потере активности), Kotlin-тесты CameraRequests/CameraOptions и JVM smoke через реальное loopback-соединение с имитацией открытия и результата Activity, включая одноразовый запуск, переход в ручной режим и отказ запоздавшему запуску. Нативная камера, сборка APK и Chrome Android требуют проверки на ТСД. URL `/api/scans`, конкретные бизнес-операции и схема авторизации WMS в примере условны. Foreground Service не гарантирует приём при принудительной остановке Android, выгрузке процесса, отказе SQLite или неработающем сканере; ограничений размера всей очереди в текущем коде нет, но объём памяти устройства конечен. Проверка реальной сборки APK, Chrome Android и аппаратного iData в исходной среде не выполнена. Для расширения 3.5 тесты добавлены, но их повторный запуск не подтверждён; актуальные результаты см. в STATE.md. Перед внедрением необходимо пройти приёмочные испытания на целевой модели ТСД.
+
+
+## Аппаратные кнопки (промежуточный этап 3.6)
+
+`ready.buttonsSubscription: true` объявляет поддержку расширения. Протокол остаётся 2, только 127.0.0.1, без авторизации. Android: в «Передаваемые кнопки» включить передачу, выбрать локальный профиль, при необходимости разрешить блокировку и указать пакеты активных приложений (по умолчанию Chrome); затем вручную включить службу специальных возможностей. Служба не читает содержимое окон или текст. Перехват не действует на заблокированном экране, вне разрешённого приложения или при отсутствии действующей подписки. Проверка пакета активного окна не удостоверяет владельца сокета; риск постороннего локального клиента принят владельцем. Определение фокуса/парольного поля зависит от Android и приложения; текстовые и цифровые клавиши, модификаторы и защищённые системные клавиши исключены по белому списку независимо от фокуса.
+
+```json
+{"type":"presence","active":true,"buttons":{"function":"block","confirmation":"pass"}}
+```
+
+Поле `buttons`: false — выключить; true — локальный профиль; отсутствует — локальный профиль только при включённой автоподписке; объект — режимы по группам, пропущенные группы off. `subscription.buttons` сообщает согласованные режимы всех шести групп. Разрешение block без локального согласия понижается до pass. Поддерживаются F1–F12, PROG_RED/GREEN/YELLOW/BLUE, DPAD-навигация, ENTER/DPAD_CENTER, VOLUME_UP/DOWN. Группа scan пока off: универсального кода триггера нет, необходим проверенный адаптер производителя. Неизвестные коды не передаются. Аппаратная клавиатура определяется эвристически, доступность каждой кнопки не гарантируется.
+
+```json
+{"type":"buttons","group":"function","keyCode":131,"keyName":"KEYCODE_F1","scanCode":59,"action":"down","repeatCount":0,"blocked":false,"source":"accessibility","receivedAt":1798012800000}
+```
+
+Событие только исходному действующему подписчику, best effort, без ACK, RAM FIFO, повторной доставки и записи в постоянное хранилище; при занятом транспортном буфере, ошибке отправки, потере получателя, истечении lease или остановке сервиса штатная обработка. `services_get` добавляет boolean `buttons`, `buttonsPermissionGranted`, `hardwareKeyboard` и string `buttonsSource` (accessibility/none). `buttonsPermissionGranted` означает фактически подключённую службу, а `buttons` — локальное разрешение, подключённую службу и обнаруженную физическую клавиатуру, не доказательство поддержки конкретного ТСД. ES-модуль: опция onButtons(event), setButtons(profile), getButtons() — эффективные режимы. Старым серверам поле buttons не посылается. Диагностическая страница показывает до 40 последних событий кнопок только в памяти страницы. Отдельная проверка Android и кодов iData/ATOL/Urovo/M3 обязательна.

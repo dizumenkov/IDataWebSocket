@@ -145,3 +145,20 @@ console.log('PASS: camera request, gesture link, inactive gate, other tab isolat
   assert.match(old.get('servicesStatus').textContent,/не поддерживает/);
   console.log('PASS: diagnostic services query, correlation, timeout, reset, legacy handshake');
 }
+
+{
+  const p=page(), ws=p.start();
+  ws.open(); ws.message({type:'ready',protocol:2,heartbeatMs:2000,leaseMs:8000,buttonsSubscription:true});
+  assert.deepEqual(ws.sent.at(-1),{type:'presence',active:true,buttons:false});
+  p.get('buttonsProfile').value='custom';p.get('button_function').value='block';p.get('buttonsApply').onclick();
+  assert.equal(ws.sent.at(-1).buttons.function,'block');
+  ws.message({type:'subscription',active:true,buttons:{function:'pass'}});
+  const key={type:'buttons',group:'function',keyCode:131,keyName:'KEYCODE_F1',scanCode:59,action:'down',repeatCount:0,blocked:false,source:'accessibility',receivedAt:123};
+  const n=ws.sent.length;ws.message(key);assert.match(p.get('buttonsLog').textContent,/KEYCODE_F1/);
+  assert.equal(ws.sent.length,n);assert.equal(p.records().length,0);
+  p.get('buttonsClear').onclick();p.setFocus(false);ws.message(key);assert.equal(p.get('buttonsLog').textContent,'');
+  p.setFocus(true);ws.message({type:'subscription',active:true,buttons:{function:'pass'}});
+  p.get('buttonsProfile').value='off';p.get('buttonsApply').onclick();ws.message(key);
+  assert.equal(p.get('buttonsLog').textContent,'');
+  console.log('PASS: diagnostic buttons profile, live events, active gate, no barcode history or ACK');
+}
