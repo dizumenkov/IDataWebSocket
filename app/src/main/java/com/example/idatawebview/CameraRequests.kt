@@ -1,6 +1,6 @@
 package com.example.idatawebview
 
-/** A request belongs to its correlation ID, not the socket that happened to create it.
+/** Socket ownership is enforced by LocalScannerServer; this store uses correlation IDs.
  *  In-memory state, synchronized because the visible camera Activity uses the main thread.
  *  Camera results never enter the hardware scanner's shared FIFO.
  */
@@ -69,7 +69,7 @@ internal class CameraRequests(private val clock: () -> Long = { System.nanoTime(
     @Synchronized fun cancel(id: String): CameraState {
         expire()
         val state = states[id]
-        if (state?.status == "awaiting_launch") {
+        if (state?.pending == true) {
             states[id] = CameraState(id, "cancelled", clock() + RETAIN_MS, code = "cancelled")
         }
         return get(id)
@@ -82,7 +82,7 @@ internal class CameraRequests(private val clock: () -> Long = { System.nanoTime(
 
     @Synchronized fun clear(): List<String> = states.keys.toList().also { states.clear() }
 
-    // Expire unfinished requests, retain terminal outcomes long enough to reconnect.
+    // Expire unfinished requests, retain terminal outcomes briefly for the original socket.
     private fun expire() {
         val now = clock()
         val iterator = states.entries.iterator()
@@ -101,7 +101,7 @@ internal class CameraRequests(private val clock: () -> Long = { System.nanoTime(
         const val AUTO_LAUNCH_GRACE_MS = 4_000L
         const val LAUNCH_MS = 120_000L
         const val SESSION_MS = 180_000L
-        const val RETAIN_MS = 600_000L
+        const val RETAIN_MS = 10_000L
         const val MAX_REQUESTS = 64
         private val ID = Regex("[A-Za-z0-9_-]{16,80}")
         fun validId(id: String) = ID.matches(id)

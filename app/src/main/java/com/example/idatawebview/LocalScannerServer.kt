@@ -54,10 +54,26 @@ class LocalScannerServer(
     fun acceptScan(scan: ScanEvent, owner: WebSocket) {
         if (closed) return
         reconcile()
-        if (recipient !== owner) return
+        if (recipient !== owner || cameraId?.let { app.cameraRequests.get(it).pending } == true) return
         if (!app.queue.insert(scan)) return
         app.updateCount()
         pump()
+    }
+    private var cameraOwner: WebSocket? = null
+    private var cameraId: String? = null
+    private fun clearCameraOwner() {
+        app.cameraRequests.clear().forEach { id -> app.main.post { app.cancelCameraPrompt(id) } }
+        cameraOwner = null
+        cameraId = null
+    }
+    private fun reconcileCamera() {
+        val owner = cameraOwner ?: return
+        val id = cameraId ?: return
+        if (!owner.isOpen || !peers.containsKey(owner) || (recipient != null && recipient !== owner)) {
+            clearCameraOwner()
+            return
+        }
+        if (app.cameraRequests.get(id).status == "not_found") clearCameraOwner()
     }
     private var leaseCheck: ScheduledFuture<*>? = null
     private var publishedCount = 0
@@ -202,12 +218,20 @@ class LocalScannerServer(
                 if (!CameraRequests.validId(id)) {
                     conn.close(1008, "Invalid camera requestId"); return
                 }
+                reconcileCamera()
+                if (cameraOwner != null && (cameraOwner !== conn || cameraId != id)) {
+                    sendCamera(conn, CameraState(id, "busy", code = "camera_busy")); return
+                }
+                if (json.optString("type") != "camera_scan" && cameraOwner !== conn) {
+                    sendCamera(conn, CameraState(id, "not_found", code = "request_not_found")); return
+                }
                 when (json.optString("type")) {
                     "camera_scan" -> {
                         if (!app.cameraAvailable()) {
                             sendCamera(conn, CameraState(id, "error", code = "no_camera"))
                         } else {
                             val request = app.cameraRequests.request(id, app.cameraAutoLaunchReady())
+                            if (request.created) { cameraOwner = conn; cameraId = id }
                             sendCamera(conn, request.state)
                             if (request.created) app.main.post {
                                 if (!closed) app.startCameraRequest(id)
@@ -221,7 +245,10 @@ class LocalScannerServer(
                         sendCamera(conn, result)
                     }
                     "camera_ack" -> {
-                        if (app.cameraRequests.acknowledge(id)) app.main.post { app.cancelCameraPrompt(id) }
+                        if (app.cameraRequests.acknowledge(id)) {
+                            cameraOwner = null; cameraId = null
+                            app.main.post { app.cancelCameraPrompt(id) }
+                        }
                     }
                 }
             }
@@ -269,6 +296,7 @@ class LocalScannerServer(
             if (subscription(next, true)) { recipient = next; break }
             peers.remove(next)
         }
+        reconcileCamera()
         publishClients()
         return changed
     }
@@ -288,6 +316,9 @@ class LocalScannerServer(
     fun pump() {
         if (closed || !ready) return
         reconcile()
+        if (cameraOwner != null && cameraId?.let { app.cameraRequests.get(it).pending } == true) {
+            resetDelivery(); app.queue.clear(); app.updateCount(); return
+        }
         while (app.queue.expired()) {
             val expired = app.queue.first() ?: break
             resetDelivery()
@@ -333,7 +364,7 @@ class LocalScannerServer(
             ready = false; leaseCheck?.cancel(false); leaseCheck = null
             resetDelivery(); recipient = null; peers.clear()
             app.queue.clear(); app.updateCount()
-            app.cameraRequests.clear().forEach { id -> app.main.post { app.cancelCameraPrompt(id) } }
+            clearCameraOwner()
             try { if (started) socket.stop(1000) } catch (_: Exception) { }
             try { http?.stop() } catch (_: Exception) { }
             http = null
