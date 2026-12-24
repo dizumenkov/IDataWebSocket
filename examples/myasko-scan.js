@@ -29,8 +29,9 @@ export function createMyaskoScanClient({
       }
       profile = Object.fromEntries(buttonGroups.filter(g => Object.hasOwn(profile, g)).map(g => [g, profile[g]]));
     }
+    profile = profile === undefined ? true : profile;
     if (JSON.stringify(profile) === JSON.stringify(requestedButtons)) return;
-    requestedButtons = profile === undefined ? true : profile;
+    requestedButtons = profile;
     effectiveButtons = offButtons();
     if (buttonsSupported) syncPresence(true);
   }
