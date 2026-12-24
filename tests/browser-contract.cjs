@@ -156,8 +156,13 @@ console.log('PASS: camera request, gesture link, inactive gate, other tab isolat
   ws.message({type:'subscription',active:true,buttons:{function:'pass'}});
   const key={type:'buttons',group:'function',keyCode:131,keyName:'KEYCODE_F1',scanCode:59,action:'down',repeatCount:0,blocked:false,source:'accessibility',receivedAt:123};
   const n=ws.sent.length;ws.message(key);assert.match(p.get('buttonsLog').textContent,/KEYCODE_F1/);
+  assert.equal(p.get('buttonPressLog').textContent,'Нажата - "Функциональная кнопка F1"');
+  ws.message({...key,action:'up'});ws.message({...key,repeatCount:1});
+  assert.equal(p.get('buttonPressLog').textContent,'Нажата - "Функциональная кнопка F1"');
+  ws.message({...key,keyName:'KEYCODE_F12',keyCode:142});
+  assert.equal(p.get('buttonPressLog').textContent.split('\n')[0],'Нажата - "Функциональная кнопка F12"');
   assert.equal(ws.sent.length,n);assert.equal(p.records().length,0);
-  p.get('buttonsClear').onclick();p.setFocus(false);assert.equal(ws.sent.at(-1).buttons.function,'block');ws.message(key);assert.equal(p.get('buttonsLog').textContent,'');
+  p.get('buttonsClear').onclick();assert.equal(p.get('buttonPressLog').textContent,'');p.setFocus(false);assert.equal(ws.sent.at(-1).buttons.function,'block');ws.message(key);assert.equal(p.get('buttonsLog').textContent,'');
   p.setFocus(true);ws.message({type:'subscription',active:true,buttons:{function:'pass'}});
   p.get('buttonsProfile').value='off';p.get('buttonsApply').onclick();ws.message(key);
   assert.equal(p.get('buttonsLog').textContent,'');

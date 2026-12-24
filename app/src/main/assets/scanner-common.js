@@ -55,7 +55,7 @@ const HEARTBEAT_MS = 2000;
 let servicesQuery = false, servicesId = null, servicesTimer = null;
 const buttonGroups = ['function','programmable','navigation','confirmation','scan','volume'];
 const buttonModes = ['off','pass','block'];
-let buttonsSupported = false, effectiveButtons = {}, buttonJournal = [], appliedButtons = true;
+let buttonsSupported = false, effectiveButtons = {}, buttonJournal = [], pressJournal = [], appliedButtons = true;
 function requestedButtons() {
   if ($('buttonsProfile').value === 'local') return true;
   if ($('buttonsProfile').value !== 'custom') return false;
@@ -68,12 +68,31 @@ function buttonsStatus() {
   $('buttonsApply').disabled = !serverReady || !buttonsSupported;
 }
 function resetButtons() { buttonsSupported = false; effectiveButtons = {}; buttonsStatus(); }
+function buttonDescription(msg) {
+  if (/^KEYCODE_F(?:[1-9]|1[0-2])$/.test(msg.keyName)) return 'Функциональная кнопка ' + msg.keyName.slice(8);
+  const names = {
+    KEYCODE_PROG_RED: 'Красная программируемая кнопка',
+    KEYCODE_PROG_GREEN: 'Зелёная программируемая кнопка',
+    KEYCODE_PROG_YELLOW: 'Жёлтая программируемая кнопка',
+    KEYCODE_PROG_BLUE: 'Синяя программируемая кнопка',
+    KEYCODE_DPAD_UP: 'Стрелка вверх', KEYCODE_DPAD_DOWN: 'Стрелка вниз',
+    KEYCODE_DPAD_LEFT: 'Стрелка влево', KEYCODE_DPAD_RIGHT: 'Стрелка вправо',
+    KEYCODE_ENTER: 'Enter (подтверждение)', KEYCODE_DPAD_CENTER: 'Подтверждение',
+    KEYCODE_VOLUME_UP: 'Увеличение громкости', KEYCODE_VOLUME_DOWN: 'Уменьшение громкости'
+  };
+  return Object.hasOwn(names, msg.keyName) ? names[msg.keyName] : msg.keyName + ' (KeyCode ' + msg.keyCode + ')';
+}
 function handleButton(msg, ws) {
   if (!buttonsPage || !buttonsSupported || !mayReceive(ws) || !buttonGroups.includes(msg.group) ||
       !['pass','block'].includes(effectiveButtons[msg.group]) || !['down','up'].includes(msg.action) ||
       typeof msg.keyName !== 'string' || !Number.isInteger(msg.keyCode) ||
       !Number.isInteger(msg.scanCode) || !Number.isInteger(msg.repeatCount) ||
       typeof msg.blocked !== 'boolean' || msg.source !== 'accessibility') return;
+  if (msg.action === 'down' && msg.repeatCount === 0) {
+    pressJournal.unshift('Нажата - "' + buttonDescription(msg) + '"');
+    pressJournal = pressJournal.slice(0, 40);
+    $('buttonPressLog').textContent = pressJournal.join('\n');
+  }
   buttonJournal.unshift(msg.keyName + ' · ' + msg.keyCode + '/' + msg.scanCode + ' · ' + msg.action +
     ' · repeat=' + msg.repeatCount + ' · ' + (msg.blocked ? 'block' : 'pass'));
   buttonJournal = buttonJournal.slice(0, 40);
@@ -389,7 +408,7 @@ $('buttonsApply').onclick = () => {
     appliedButtons = next; effectiveButtons = {}; syncPresence(true);
   }
 };
-$('buttonsClear').onclick = () => { buttonJournal = []; $('buttonsLog').textContent = ''; };
+$('buttonsClear').onclick = () => { buttonJournal = []; pressJournal = []; $('buttonsLog').textContent = ''; $('buttonPressLog').textContent = ''; };
 $('servicesRefresh').onclick = requestServices;
 $('cameraRequest').onclick = startCamera;
 $('cameraCancel').onclick = () => sendCamera('camera_cancel');
