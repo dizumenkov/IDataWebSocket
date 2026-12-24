@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const script = fs.readFileSync(path.join(__dirname, '../app/src/main/assets/scanner-test.html'), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
-function page(initial = new Map(), port = '8766', local = true, visible = true, session = new Map()) {
+function page(initial = new Map(), port = '8766', local = true, visible = true, session = new Map(), pathname = '/scanner-test.html') {
   const elements = new Map(), listeners = {}, timers = new Map(), sockets = [];
   let nextTimer = 0, failStorage = false, focused = visible;
   const element = () => ({textContent:'', value:'', disabled:false, dataset:{}, children:[], append(...x){this.children.push(...x)}, replaceChildren(...x){this.children=x}});
@@ -27,7 +27,7 @@ function page(initial = new Map(), port = '8766', local = true, visible = true, 
   }
   const context = {
     document, window:{addEventListener(n,cb){listeners[n]=cb}},
-    location:{origin:local?`http://127.0.0.1:${port}`:'null',protocol:local?'http:':'file:',hostname:local?'127.0.0.1':'',port:local?port:''},
+    location:{origin:local?`http://127.0.0.1:${port}`:'null',protocol:local?'http:':'file:',hostname:local?'127.0.0.1':'',port:local?port:'',pathname},
     localStorage:{getItem(k){if(failStorage)throw Error('storage denied');return initial.get(k)??null},setItem(k,v){if(failStorage)throw Error('storage full');initial.set(k,v)},removeItem(k){initial.delete(k)}},
     sessionStorage:{getItem:k=>session.get(k)??null,setItem:(k,v)=>session.set(k,v),removeItem:k=>session.delete(k)},
     crypto:require('node:crypto').webcrypto,
@@ -161,4 +161,54 @@ console.log('PASS: camera request, gesture link, inactive gate, other tab isolat
   p.get('buttonsProfile').value='off';p.get('buttonsApply').onclick();ws.message(key);
   assert.equal(p.get('buttonsLog').textContent,'');
   console.log('PASS: diagnostic buttons profile, live events, active gate, no barcode history or ACK');
+}
+
+{
+  const initial=new Map();
+  const p=page(initial,'8766',true,true,new Map(),'/hardware-test.html'), ws=p.start();
+  p.ready(ws,true);p.grant(ws);
+  assert.equal(p.get('cameraSection').hidden,true);
+  assert.equal(p.get('buttonsSection').hidden,true);
+  assert.equal(p.get('bluetoothSection').hidden,true);
+  assert.equal(p.get('lastSection').hidden,false);
+  ws.message(scan('hw-1','HARDWARE'));
+  ws.message({...scan('bt-1','BLUETOOTH'),source:'bluetooth'});
+  assert.equal(p.get('last').textContent,'HARDWARE');
+  assert.equal(p.get('count').textContent,'1');
+  assert.equal(p.get('tabCount').textContent,'1');
+  assert.equal(p.records().length,2);
+  assert.deepEqual(ws.sent.at(-1),ack('bt-1'));
+  p.get('clear').onclick();
+  assert.deepEqual(p.records().map(x=>x.id),['bt-1']);
+  const b=page(initial,'8766',true,true,new Map(),'/bluetooth-test.html'), bw=b.start();
+  b.ready(bw,false,true);
+  const q=bw.sent.at(-1);assert.equal(q.type,'services_get');
+  bw.message({type:'services',requestId:q.requestId,hardwareScan:true,cameraScan:true,cameraPermissionGranted:true,cameraAutoLaunch:false});
+  assert.match(b.get('bluetoothStatus').textContent,/не реализовано/);
+  assert.equal(b.get('bluetoothSection').hidden,false);
+  assert.equal(b.get('last').textContent,'BLUETOOTH');
+  assert.equal(b.get('count').textContent,'1');
+  const c=page(new Map(),'8766',true,true,new Map(),'/camera-test.html'), cw=c.start();
+  c.ready(cw,true);c.grant(cw);
+  assert.equal(c.get('cameraSection').hidden,false);
+  assert.equal(c.get('buttonsSection').hidden,true);
+  c.get('cameraRequest').onclick();const req=cw.sent.at(-1);
+  assert.equal(req.type,'camera_scan');
+  cw.message({type:'camera_result',requestId:req.requestId,status:'ok',id:'camera-'+req.requestId,source:'camera',format:'EAN_13',text:'CAMERA',receivedAt:1});
+  assert.equal(c.get('last').textContent,'CAMERA');
+  assert.equal(cw.sent.at(-1).type,'camera_ack');
+  const k=page(new Map(),'8766',true,true,new Map(),'/buttons-test.html'), kw=k.start();
+  kw.open();kw.message({type:'ready',protocol:2,buttonsSubscription:true,heartbeatMs:2000,leaseMs:8000});
+  assert.equal(k.get('buttonsSection').hidden,false);
+  assert.equal(k.get('lastSection').hidden,true);
+  assert.equal(k.get('historySection').hidden,true);
+  assert.equal(k.get('cameraSection').hidden,true);
+  assert.deepEqual(kw.sent.at(-1),{type:'presence',active:true,buttons:false});
+  k.get('buttonsProfile').value='local';k.get('buttonsApply').onclick();
+  assert.equal(kw.sent.at(-1).buttons,true);
+  kw.message({type:'subscription',active:true,buttons:{function:'pass'}});
+  kw.message({type:'buttons',group:'function',keyCode:131,keyName:'KEYCODE_F1',scanCode:59,action:'down',repeatCount:0,blocked:false,source:'accessibility',receivedAt:1});
+  assert.match(k.get('buttonsLog').textContent,/KEYCODE_F1/);
+  assert.equal(k.records().length,0);
+  console.log('PASS: four diagnostic routes, source-filtered journal, selective clear, camera and buttons, Bluetooth capability fallback');
 }

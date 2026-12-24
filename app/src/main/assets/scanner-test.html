@@ -7,21 +7,23 @@
 <style>
 :root{color-scheme:light;--ink:#162532;--muted:#5c6c78;--line:#dbe4e9;--accent:#087f8c;background:#f1f5f7;font-family:system-ui,sans-serif;color:var(--ink)}*{box-sizing:border-box}body{margin:0}main{max-width:760px;margin:auto;padding:20px 14px 40px}header{margin-bottom:18px}h1{font-size:1.55rem;margin:0 0 6px}h2{font-size:1.1rem;margin:0 0 12px}p{margin:5px 0 12px;line-height:1.45}.muted{color:var(--muted);font-size:.88rem}section{border:1px solid var(--line);background:white;border-radius:12px;padding:15px;margin:12px 0}label{display:block;font-size:.87rem;font-weight:600;margin:12px 0 5px}input{width:100%;font:inherit;padding:11px;border:1px solid #aabac4;border-radius:7px;background:white;color:var(--ink)}button{font:inherit;font-weight:600;border:1px solid var(--line);border-radius:8px;padding:10px 13px;background:#fff;color:var(--ink);cursor:pointer;min-height:44px}button.primary{background:var(--accent);color:white;border-color:var(--accent)}button:disabled{opacity:.5;cursor:default}.buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.status{padding:9px 11px;border-radius:6px;background:#edf1f4;overflow-wrap:anywhere}.status[data-state="ready"]{background:#e1f4ec;color:#12623e}.status[data-state="error"]{background:#fbece8;color:#a52c1d}#last{font-family:ui-monospace,monospace;font-size:clamp(1.3rem,5.5vw,2rem);white-space:pre-wrap;overflow-wrap:anywhere;min-height:48px;margin:14px 0 5px}#history{list-style:none;margin:0;padding:0}#history li{border-top:1px solid var(--line);padding:10px 0}#history code{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.96rem}#history small{display:block;color:var(--muted);margin-top:5px;font-size:.76rem}.headrow{display:flex;align-items:center;justify-content:space-between;gap:10px}#notice{min-height:1.3em;color:#a52c1d;font-size:.85rem}
 .camera-link{display:inline-flex;align-items:center;min-height:44px;padding:10px 13px;background:#087f8c;color:white;font-weight:600;border-radius:8px;text-decoration:none}.camera-link[hidden]{display:none}
+section[hidden],a[hidden],p[hidden]{display:none!important}nav{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}nav a{padding:8px 10px;border:1px solid var(--line);border-radius:7px;color:var(--accent);background:#fff;text-decoration:none;font-size:.88rem}nav a[aria-current=page]{font-weight:700;border-color:var(--accent);background:#e6f4f5}select{max-width:100%;min-height:36px;font:inherit;color:var(--ink)}
 </style>
 </head>
 <body><main>
-<header><h1>МясКо Scan</h1><p class="muted">Chrome Android · локальный драйвер сканера</p></header>
+<header><h1 id="pageTitle">МясКо Scan</h1><p class="muted">Chrome Android · локальный драйвер сканера</p>
+<nav aria-label="Тестовые страницы"><a id="navHardware" href="/hardware-test.html">Аппаратный сканер</a><a id="navCamera" href="/camera-test.html">Камера</a><a id="navBluetooth" href="/bluetooth-test.html">Bluetooth</a><a id="navButtons" href="/buttons-test.html">Кнопки</a><a id="navAll" href="/scanner-test.html">Все тесты</a></nav></header>
 <section aria-labelledby="settings-title"><h2 id="settings-title">Подключение к Android-сервису</h2>
 <div id="status" class="status" data-state="idle" role="status">Не подключено</div>
 <label for="url">Адрес WebSocket</label><input id="url" type="url" value="ws://127.0.0.1:8765/scan" autocomplete="off" spellcheck="false">
 <div class="buttons"><button class="primary" id="connect">Подключиться</button><button id="disconnect" disabled>Отключиться</button></div>
-<p class="muted">Можно открыть несколько вкладок. Сканы получает только видимая страница с фокусом (не требуется фокус в поле ввода). Скрытая вкладка остаётся подключённой, но не получает сканы. При возвращении связь и подписка восстанавливаются автоматически. Авторизация не требуется.</p><div id="notice" role="alert"></div>
+<p class="muted">Можно открыть несколько вкладок. Сканы получает только видимая страница с фокусом (не требуется фокус в поле ввода). Скрытая вкладка остаётся подключённой, но не получает сканы. При возвращении связь и подписка восстанавливаются автоматически. Авторизация не требуется.</p><p id="sourceNotice" class="muted" hidden></p><div id="notice" role="alert"></div>
 </section>
 <section aria-labelledby="services-title"><h2 id="services-title">Доступные способы сканирования</h2>
 <div class="status" id="servicesStatus" role="status">Нет связи с сервисом</div>
 <div class="buttons"><button id="servicesRefresh" disabled>Обновить доступность</button></div>
 <p class="muted">Аппаратный приём означает готовность BroadcastReceiver, а не обнаружение физического сканера. Камера может требовать разрешения и ручного открытия.</p></section>
-<section aria-labelledby="buttons-title"><h2 id="buttons-title">Аппаратные кнопки</h2>
+<section id="buttonsSection" aria-labelledby="buttons-title"><h2 id="buttons-title">Аппаратные кнопки</h2>
 <div class="status" id="buttonsStatus" role="status">Нет подписки</div>
 <label for="buttonsProfile">Профиль</label><select id="buttonsProfile"><option value="off">Выключить</option><option value="local">Локальный профиль</option><option value="custom">Выбор групп</option></select>
 <label for="button_function">F1–F12</label><select id="button_function"><option value="off">off</option><option value="pass">pass</option><option value="block">block</option></select>
@@ -32,17 +34,56 @@
 <label for="button_volume">Громкость</label><select id="button_volume"><option value="off">off</option><option value="pass">pass</option><option value="block">block</option></select>
 <div class="buttons"><button id="buttonsApply">Применить</button><button id="buttonsClear">Очистить журнал кнопок</button></div>
 <p class="muted">События только от разрешённых физических кнопок, без хранения на диске. Блокировка требует локального разрешения.</p><pre id="buttonsLog" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></section>
-<section aria-labelledby="camera-title"><h2 id="camera-title">Сканирование обычной камерой</h2>
+<section id="cameraSection" aria-labelledby="camera-title"><h2 id="camera-title">Сканирование обычной камерой</h2>
 <div class="status" id="cameraStatus" role="status">Ожидание активной подписки</div>
 <div class="buttons"><button class="primary" id="cameraRequest" disabled>Сканировать камерой</button><a id="cameraLaunch" class="camera-link" hidden>Открыть камеру</a><button id="cameraCancel" disabled>Отменить запрос</button></div>
 <p class="muted">Нажмите «Сканировать камерой» и наведите камеру на код. При включённом автооткрытии и выданных разрешениях камера откроется сама. Если Android заблокирует запуск, появится ссылка «Открыть камеру» и уведомление. Результат вернётся в эту вкладку после восстановления активной подписки.</p></section>
-<section><h2>Последний скан</h2><p class="muted">Новых сканов в этой вкладке: <strong id="tabCount">0</strong></p><div id="last">—</div><p class="muted" id="lastMeta">Ожидание данных от сканера</p><div class="buttons"><button id="copy" disabled>Копировать исходный код</button><button id="export" disabled>Экспорт JSON</button></div><p class="muted">Управляющие символы отображаются как &lt;GS&gt;, &lt;CR&gt;, &lt;LF&gt; и т. п.; исходный текст не изменяется.</p></section>
-<section><div class="headrow"><h2>Журнал <span id="count">0</span></h2><button id="clear">Очистить</button></div><p class="muted">Общий журнал этого адреса: последние 500 записей сохраняются в localStorage. Скрытые вкладки не обновляют журнал по WebSocket. ACK отправляется только после сохранения. Одинаковые коды с разными ID — разные сканы.</p><ol id="history"></ol></section>
+<section id="bluetoothSection" hidden><h2>Bluetooth Classic SPP</h2><p id="bluetoothStatus" class="status" role="status">Ожидание ответа сервиса. Bluetooth-сканирование ещё не реализовано в текущей версии.</p><p class="muted">Страница подготовлена для проверки Bluetooth-приёма. Она не сопрягает устройства, не открывает RFCOMM и не имитирует данные.</p></section>
+<section id="lastSection"><h2>Последний скан</h2><p class="muted">Новых сканов в этой вкладке: <strong id="tabCount">0</strong></p><div id="last">—</div><p class="muted" id="lastMeta">Ожидание данных от сканера</p><div class="buttons"><button id="copy" disabled>Копировать исходный код</button><button id="export" disabled>Экспорт JSON</button></div><p class="muted">Управляющие символы отображаются как &lt;GS&gt;, &lt;CR&gt;, &lt;LF&gt; и т. п.; исходный текст не изменяется.</p></section>
+<section id="historySection"><div class="headrow"><h2>Журнал <span id="count">0</span></h2><button id="clear">Очистить</button></div><p id="historyDescription" class="muted">Общий журнал этого адреса: последние 500 записей сохраняются в localStorage. Скрытые вкладки не обновляют журнал по WebSocket. ACK отправляется только после сохранения. Одинаковые коды с разными ID — разные сканы.</p><ol id="history"></ol></section>
 </main>
 <script>
 'use strict';
 // Protocol 2: ready -> presence -> subscription -> barcode -> ack.
 const $ = id => document.getElementById(id);
+const pageRoutes = {
+  '/hardware-test.html': ['hardware','Аппаратный сканер','navHardware'],
+  '/camera-test.html': ['camera','Камера','navCamera'],
+  '/bluetooth-test.html': ['bluetooth','Bluetooth','navBluetooth'],
+  '/buttons-test.html': ['buttons','Аппаратные кнопки','navButtons']
+};
+const [pageMode, pageName, navId] = pageRoutes[location.pathname] || ['all','Все тесты','navAll'];
+const cameraPage = pageMode === 'all' || pageMode === 'camera';
+const buttonsPage = pageMode === 'all' || pageMode === 'buttons';
+function matchesPage(scan) {
+  return pageMode === 'all' ||
+    (pageMode === 'hardware' && (scan.source === 'broadcast' || scan.source == null)) ||
+    (pageMode === 'camera' && scan.source === 'camera') ||
+    (pageMode === 'bluetooth' && scan.source === 'bluetooth');
+}
+function visibleHistory() { return history.filter(matchesPage); }
+function sourceLabel(scan) {
+  if (scan.source === 'camera') return 'Камера · ' + (scan.format || '');
+  if (scan.source === 'bluetooth') return 'Bluetooth';
+  if (scan.source === 'broadcast' || scan.source == null) return 'Broadcast';
+  return 'Другой источник';
+}
+function configurePage() {
+  document.title = 'МясКо Scan · ' + pageName;
+  $('pageTitle').textContent = 'МясКо Scan · ' + pageName;
+  const nav = $(navId);
+  if (typeof nav.setAttribute === 'function') nav.setAttribute('aria-current','page');
+  $('buttonsSection').hidden = !buttonsPage;
+  $('cameraSection').hidden = !cameraPage;
+  $('bluetoothSection').hidden = pageMode !== 'bluetooth';
+  $('lastSection').hidden = pageMode === 'buttons';
+  $('historySection').hidden = pageMode === 'buttons';
+  if (pageMode !== 'all') {
+    $('sourceNotice').hidden = false;
+    $('sourceNotice').textContent = 'Тестовая страница занимает активную подписку. Сканы других источников сохраняются с ACK в общем журнале, но здесь не показываются. Для просмотра откройте «Все тесты».';
+    $('historyDescription').textContent = 'Показаны только сканы этого источника из общего журнала (до 500 записей суммарно). Очистка удаляет только показанный источник. ACK отправляется после сохранения.';
+  }
+}
 const storageKey = 'idata.websocket.scans.v1';
 const MAX_HISTORY = 500;
 let history = [];
@@ -67,7 +108,7 @@ function buttonsStatus() {
 }
 function resetButtons() { buttonsSupported = false; effectiveButtons = {}; buttonsStatus(); }
 function handleButton(msg, ws) {
-  if (!buttonsSupported || !mayReceive(ws) || !buttonGroups.includes(msg.group) ||
+  if (!buttonsPage || !buttonsSupported || !mayReceive(ws) || !buttonGroups.includes(msg.group) ||
       !['pass','block'].includes(effectiveButtons[msg.group]) || !['down','up'].includes(msg.action) ||
       typeof msg.keyName !== 'string' || !Number.isInteger(msg.keyCode) ||
       !Number.isInteger(msg.scanCode) || !Number.isInteger(msg.repeatCount) ||
@@ -81,7 +122,7 @@ let cameraSupported = false, cameraId = null, cameraPhase = '', cameraMessage = 
 const cameraKey = 'myasko.camera.pending.v1';
 const cameraIdValid = id => typeof id === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(id);
 try {
-  const saved = sessionStorage.getItem(cameraKey);
+  const saved = cameraPage ? sessionStorage.getItem(cameraKey) : null;
   if (cameraIdValid(saved)) cameraId = saved;
 } catch (_) {} // in-memory fallback while the document lives
 function finishServices(message) {
@@ -92,6 +133,7 @@ function finishServices(message) {
 function resetServices() {
   servicesQuery = false;
   finishServices('Нет связи с сервисом');
+  $('bluetoothStatus').textContent = 'Нет связи с сервисом. Bluetooth-сканирование ещё не реализовано в текущей версии.';
 }
 function requestServices() {
   const ws = socket;
@@ -119,14 +161,22 @@ function handleServices(msg) {
     ' · Кнопки: ' + (msg.buttons ? 'доступны' : 'недоступны') +
     ' · Accessibility: ' + (msg.buttonsPermissionGranted ? 'подключена' : 'нет') +
     ' · Физическая клавиатура: ' + (msg.hardwareKeyboard ? 'есть' : 'нет');
-  finishServices('Аппаратный скан: ' + hardware + ' · Камера: ' + camera + buttons);
+  const bluetooth = typeof msg.bluetoothScan !== 'boolean' ? 'Bluetooth-сканирование не реализовано или сервер не поддерживает это поле' :
+    !msg.bluetoothScan ? 'Bluetooth недоступен' :
+    msg.bluetoothConnected === true ? 'Bluetooth подключён' : 'Bluetooth не подключён';
+  $('bluetoothStatus').textContent = bluetooth;
+  if (pageMode === 'hardware') finishServices('Аппаратный скан: ' + hardware);
+  else if (pageMode === 'camera') finishServices('Камера: ' + camera);
+  else if (pageMode === 'buttons') finishServices(buttons ? buttons.slice(3) : 'Сервер не поддерживает аппаратные кнопки');
+  else if (pageMode === 'bluetooth') finishServices(bluetooth);
+  else finishServices('Аппаратный скан: ' + hardware + ' · Камера: ' + camera + buttons);
 }
 function rememberCamera(id) {
   cameraId = id;
   try { if (id) sessionStorage.setItem(cameraKey,id); else sessionStorage.removeItem(cameraKey); } catch (_) {}
 }
 function cameraControls() {
-  const allowed = cameraSupported && socket && mayReceive(socket) && socket.readyState === WebSocket.OPEN;
+  const allowed = cameraPage && cameraSupported && socket && mayReceive(socket) && socket.readyState === WebSocket.OPEN;
   $('cameraRequest').disabled = !allowed || !!cameraId;
   $('cameraCancel').disabled = !allowed || !cameraId || cameraPhase !== 'awaiting_launch';
   $('cameraLaunch').hidden = !(allowed && cameraId && cameraPhase === 'awaiting_launch' && !cameraAutoLaunching);
@@ -139,13 +189,13 @@ function cameraControls() {
 }
 function sendCamera(type) {
   const ws = socket;
-  if (!cameraSupported || !cameraId || !ws || !mayReceive(ws) || ws.readyState !== WebSocket.OPEN) return false;
+  if (!cameraPage || !cameraSupported || !cameraId || !ws || !mayReceive(ws) || ws.readyState !== WebSocket.OPEN) return false;
   try { ws.send(JSON.stringify({type, requestId:cameraId})); return true; }
   catch (_) { ws.close(); return false; }
 }
 function pollCamera() { if (cameraId) sendCamera('camera_get'); }
 function startCamera() {
-  if (!cameraSupported || !socket || !mayReceive(socket) || cameraId) return;
+  if (!cameraPage || !cameraSupported || !socket || !mayReceive(socket) || cameraId) return;
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
   rememberCamera(Array.from(bytes, b => b.toString(16).padStart(2,'0')).join(''));
@@ -153,7 +203,7 @@ function startCamera() {
   sendCamera('camera_scan'); cameraControls();
 }
 function handleCamera(msg, ws) {
-  if (!cameraId || msg.requestId !== cameraId || !mayReceive(ws)) return;
+  if (!cameraPage || !cameraId || msg.requestId !== cameraId || !mayReceive(ws)) return;
   if (msg.type === 'camera_status') {
     if (msg.status === 'awaiting_launch') {
       cameraPhase = msg.status; cameraAutoLaunching = msg.autoLaunching === true;
@@ -196,7 +246,8 @@ function setNotice(message) { $('notice').textContent = message; }
 function controls() {
   $('connect').disabled = desired; $('disconnect').disabled = !desired;
   $('url').disabled = desired;
-  $('copy').disabled = !history.length; $('export').disabled = !history.length;
+  const hasVisible = visibleHistory().length > 0;
+  $('copy').disabled = !hasVisible; $('export').disabled = !hasVisible;
   cameraControls();
 }
 function displayText(text) {
@@ -206,16 +257,17 @@ function validScan(x) {
   return x && x.type === 'barcode' && typeof x.id === 'string' && x.id.length > 0 && typeof x.text === 'string' && Number.isFinite(x.receivedAt);
 }
 function render() {
-  const last = history[0];
+  const visible = visibleHistory();
+  const last = visible[0];
   $('last').textContent = last ? displayText(last.text) : '—';
-  $('lastMeta').textContent = last ? new Date(last.receivedAt).toLocaleString() + (last.source === 'camera' ? ' · Камера · ' + (last.format || '') + ' · ' : ' · Broadcast · ') + last.id : 'Ожидание данных от сканера';
-  $('count').textContent = String(history.length);
+  $('lastMeta').textContent = last ? new Date(last.receivedAt).toLocaleString() + (' · ' + sourceLabel(last) + ' · ') + last.id : 'Ожидание данных от сканера';
+  $('count').textContent = String(visible.length);
   $('tabCount').textContent = String(tabCount);
   const fragment = document.createDocumentFragment();
-  for (const scan of history) {
+  for (const scan of visible) {
     const li = document.createElement('li'), code = document.createElement('code'), meta = document.createElement('small');
     code.textContent = displayText(scan.text);
-    meta.textContent = new Date(scan.receivedAt).toLocaleString() + (scan.source === 'camera' ? ' · Камера · ' : ' · Broadcast · ') + scan.id;
+    meta.textContent = new Date(scan.receivedAt).toLocaleString() + (' · ' + sourceLabel(scan) + ' · ') + scan.id;
     li.append(code, meta); fragment.append(li);
   }
   $('history').replaceChildren(fragment); controls();
@@ -242,7 +294,7 @@ function saveScan(scan, ws) {
     // ACK must never precede successful persistent storage, even for duplicates.
     localStorage.setItem(storageKey, JSON.stringify(next));
     history = next;
-    if (!found) tabCount++;
+    if (!found && matchesPage(scan)) tabCount++;
   } catch (e) {
     setNotice('Не удалось сохранить скан. ACK не отправлен; Android повторит доставку. Освободите место или очистите журнал.');
     return false;
@@ -274,7 +326,7 @@ function syncPresence(force = false) {
   if (force || active !== presenceSent) {
     try {
       const message = {type:'presence', active};
-      if (buttonsSupported) message.buttons = active ? appliedButtons : false;
+      if (buttonsSupported) message.buttons = active && buttonsPage ? appliedButtons : false;
       ws.send(JSON.stringify(message)); presenceSent = active;
     }
     catch (e) { ws.close(); return; }
@@ -370,6 +422,7 @@ function start() {
   activeUrl = parsed.href; attempt = 0; desired = true; setNotice(''); controls(); connect();
 }
 $('buttonsApply').onclick = () => {
+  if (!buttonsPage) return;
   const next = requestedButtons();
   if (JSON.stringify(next) !== JSON.stringify(appliedButtons)) {
     appliedButtons = next; effectiveButtons = {}; syncPresence(true);
@@ -382,19 +435,32 @@ $('cameraCancel').onclick = () => sendCamera('camera_cancel');
 $('connect').onclick = start;
 $('disconnect').onclick = stop;
 $('clear').onclick = () => {
-  if (!confirm('Очистить локальный журнал Chrome? Это не удаляет очередь Android.')) return;
+  if (!confirm(pageMode === 'all' ? 'Очистить локальный журнал Chrome? Это не удаляет очередь Android.' :
+    'Очистить записи только этого источника? Это не удаляет очередь Android.')) return;
   // Disconnect first; no simultaneous ACK while deleting dedup history.
   stop();
-  try { localStorage.removeItem(storageKey); history = []; tabCount = 0; render(); setNotice('Журнал очищен. Подключитесь заново.'); }
+  try {
+    if (pageMode === 'all') {
+      localStorage.removeItem(storageKey); history = [];
+    } else {
+      const raw = localStorage.getItem(storageKey);
+      const stored = raw === null ? [] : JSON.parse(raw);
+      if (!Array.isArray(stored) || !stored.every(validScan)) throw Error('Invalid history');
+      history = stored.filter(scan => !matchesPage(scan)).slice(0, MAX_HISTORY);
+      localStorage.setItem(storageKey, JSON.stringify(history));
+    }
+    tabCount = 0; render(); setNotice('Журнал очищен. Подключитесь заново.');
+  }
   catch (e) { setNotice('Не удалось очистить хранилище.'); }
 };
 $('copy').onclick = async () => {
-  if (!history.length) return;
-  try { await navigator.clipboard.writeText(history[0].text); setNotice('Исходный код скопирован.'); }
+  const visible = visibleHistory();
+  if (!visible.length) return;
+  try { await navigator.clipboard.writeText(visible[0].text); setNotice('Исходный код скопирован.'); }
   catch (e) { setNotice('Chrome не разрешил копирование. Используйте экспорт JSON.'); }
 };
 $('export').onclick = () => {
-  const blob = new Blob([JSON.stringify(history, null, 2)], {type:'application/json'});
+  const blob = new Blob([JSON.stringify(visibleHistory(), null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(blob), a = document.createElement('a');
   a.href = url; a.download = 'idata-scans.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
@@ -420,6 +486,7 @@ document.addEventListener('freeze', suspendPage);
 document.addEventListener('resume', resumePage);
 window.addEventListener('pagehide', suspendPage);
 window.addEventListener('pageshow', resumePage);
+configurePage();
 render();
 if (localPage) start();
 </script>
