@@ -14,6 +14,8 @@ import android.widget.Spinner
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.view.View
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -32,7 +34,9 @@ class MainActivity : Activity() {
     private lateinit var portField: EditText
     private lateinit var start: Button
     private lateinit var stop: Button
-    private lateinit var open: Button
+    private lateinit var hardwareSave: Button
+    private val diagnosticButtons = mutableListOf<Button>()
+    private var selectedSection = 0
     private lateinit var cameraPermissionStatus: TextView
     private lateinit var cameraGrant: Button
     private lateinit var overlayGrant: Button
@@ -60,10 +64,45 @@ class MainActivity : Activity() {
         app.activityCreated = true
         notificationPermissionPending = savedInstanceState?.getBoolean(STATE_NOTIFICATION_PERMISSION, false) ?: false
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val scroll = ScrollView(this)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(root)
-        ViewCompat.setOnApplyWindowInsetsListener(scroll) { view, insets ->
+        val screen = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val heading = TextView(this).apply {
+            text = getString(R.string.app_name)
+            textSize = 24f
+            setPadding(0, dp(6), 0, dp(8))
+        }
+        screen.addView(heading)
+        val navigation = HorizontalScrollView(this).apply { isFillViewport = true; isHorizontalScrollBarEnabled = false }
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        navigation.addView(tabs)
+        screen.addView(navigation)
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(content)
+        screen.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        val sectionNames = listOf("Общий", "Аппаратный сканер", "Камера", "Bluetooth", "Кнопки")
+        val panels = sectionNames.map {
+            LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; content.addView(this) }
+        }
+        val tabButtons = mutableListOf<Button>()
+        fun showSection(index: Int) {
+            selectedSection = index.coerceIn(panels.indices)
+            panels.forEachIndexed { i, panel -> panel.visibility = if (i == selectedSection) View.VISIBLE else View.GONE }
+            tabButtons.forEachIndexed { i, tab ->
+                tab.isSelected = i == selectedSection
+                tab.isEnabled = i != selectedSection
+            }
+            scroll.scrollTo(0, 0)
+            navigation.post { navigation.smoothScrollTo(tabButtons[selectedSection].left, 0) }
+        }
+        sectionNames.forEachIndexed { i, name ->
+            tabButtons.add(Button(this).apply {
+                text = name; isAllCaps = false
+                setOnClickListener { showSection(i) }
+                tabs.addView(this)
+            })
+        }
+        var root = panels[0]
+        ViewCompat.setOnApplyWindowInsetsListener(screen) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             view.setPadding(bars.left + dp(16), bars.top + dp(12), bars.right + dp(16), maxOf(bars.bottom, ime.bottom) + dp(12))
@@ -83,18 +122,26 @@ class MainActivity : Activity() {
         fun button(caption: String, click: () -> Unit): Button = Button(this).apply {
             text = caption; isAllCaps = false; setOnClickListener { click() }; root.addView(this)
         }
-        label(getString(R.string.app_name), 24f)
+        fun testButton(caption: String, path: String): Button =
+            button(caption) { openChrome(path) }.also { diagnosticButtons.add(it) }
+        label("Общие настройки", 20f)
         label("Локальный драйвер сканера. WebView не используется.")
         status = label("Загрузка настроек…", 16f)
-        actionField = field("Broadcast Action", "com.example.idatawebview.SCAN")
-        extraField = field("Extra — имя ключа", "data")
         portField = field("Порт WebSocket (HTTP = порт + 1)", "8765", true)
         label("Сервер доступен только на этом устройстве (127.0.0.1). Подключение без авторизации.")
         start = button("Сохранить и запустить") { saveAndStart() }
         stop = button("Остановить сервис") { requestStop() }
         endpoints = label("", 15f)
-        open = button("Открыть тестовую страницу в Chrome") { openChrome() }
         label("Сканы принимаются только при активной подписке WebSocket. Временная очередь RAM очищается при смене получателя.")
+        label("Перед запуском заполните Action и Extra в разделе «Аппаратный сканер». Сохранение и запуск применяют порт и параметры Broadcast вместе.")
+        root = panels[1]
+        label("Аппаратный сканер", 20f)
+        actionField = field("Broadcast Action", "com.example.idatawebview.SCAN")
+        extraField = field("Extra — имя ключа", "data")
+        hardwareSave = button("Сохранить и запустить") { saveAndStart() }
+        testButton("Тест аппаратного сканера в Chrome", "/hardware-test.html")
+        label("Откройте тестовую страницу и считайте штрихкод встроенным сканером. Приём зависит от настройки Broadcast производителя.")
+        root = panels[2]
         label("Обычная камера", 20f)
         cameraPermissionStatus = label("")
         cameraGrant = button("Разрешить использование камеры") {
@@ -120,6 +167,12 @@ class MainActivity : Activity() {
         cameraTimeout = field("Тайм-аут камеры (5–120 секунд)", "60", true)
         cameraSave = button("Сохранить настройки камеры") { saveCameraSettings() }
         label("Камера автоматически закрывается после результата. Для автоматического открытия разрешите камеру и отображение поверх других приложений. Включайте автоматический режим только на доверенном ТСД: локальный WebSocket без авторизации.")
+        testButton("Тест камеры в Chrome", "/camera-test.html")
+        root = panels[3]
+        label("Bluetooth", 20f)
+        label("Bluetooth Classic SPP/RFCOMM пока не реализован. Раздел подготовлен для выбора сопряжённого сканера, разрешений и диагностики.")
+        testButton("Тест Bluetooth в Chrome", "/bluetooth-test.html")
+        root = panels[4]
         label("Передаваемые кнопки", 20f)
         buttonPermissionStatus = label("")
         label("Разрешайте только на доверенном устройстве. Локальный WebSocket без авторизации. Текст, цифры и защищённые системные клавиши не передаются.")
@@ -169,8 +222,10 @@ class MainActivity : Activity() {
             catch (_: RuntimeException) { Toast.makeText(this, "Откройте специальные возможности Android вручную.", Toast.LENGTH_LONG).show() }
         }
         label("Включите службу «МясКо Scan — аппаратные кнопки» и вернитесь в разрешённое приложение. Поддержка нестандартных триггеров зависит от производителя ТСД.")
-        setContentView(scroll)
-        ViewCompat.requestApplyInsets(scroll)
+        testButton("Тест аппаратных кнопок в Chrome", "/buttons-test.html")
+        setContentView(screen)
+        showSection(savedInstanceState?.getInt(STATE_SELECTED_SECTION, 0) ?: 0)
+        ViewCompat.requestApplyInsets(screen)
         render()
         app.io.execute {
             try {
@@ -203,10 +258,10 @@ class MainActivity : Activity() {
         status.append("\nОжидают подтверждения: ${app.pendingCount}")
         app.lastError?.let { status.append("\nОшибка: $it") }
         val editable = config != null && !saving && !app.startRequested
-        listOf(actionField, extraField, portField, start).forEach { it.isEnabled = editable }
+        listOf(actionField, extraField, portField, start, hardwareSave).forEach { it.isEnabled = editable }
         stop.isEnabled = !saving && (app.serviceRunning || app.startRequested)
-        open.isEnabled = app.serviceRunning && !saving && !app.startRequested && config != null
-        endpoints.text = config?.let { "WebSocket: ws://127.0.0.1:${it.port}/scan\nСтраница: ${it.pageOrigin}/scanner-test.html" } ?: ""
+        diagnosticButtons.forEach { it.isEnabled = app.serviceRunning && !saving && !app.startRequested && config != null }
+        endpoints.text = config?.let { "WebSocket: ws://127.0.0.1:${it.port}/scan\nHTTP: ${it.pageOrigin}" } ?: ""
         renderCamera()
         renderButtonPermission()
     }
@@ -261,7 +316,7 @@ class MainActivity : Activity() {
         val next = ScannerConfig(actionField.text.toString().trim(), extraField.text.toString().trim(),
             portField.text.toString().toIntOrNull() ?: -1)
         if (!next.isValid) {
-            Toast.makeText(this, "Заполните Action/Extra и порт 1024–65534.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Проверьте Action/Extra в разделе «Аппаратный сканер» и порт 1024–65534 в разделе «Общий».", Toast.LENGTH_LONG).show()
             return
         }
         autoStartPending = false
@@ -356,8 +411,8 @@ class MainActivity : Activity() {
         try { startService(Intent(this, ScannerService::class.java).setAction(ScannerService.ACTION_STOP)) }
         catch (e: Exception) { app.reportError("Не удалось остановить сервис.", e) }
     }
-    private fun openChrome() {
-        val uri = Uri.parse("${config?.pageOrigin ?: return}/scanner-test.html")
+    private fun openChrome(path: String) {
+        val uri = Uri.parse("${config?.pageOrigin ?: return}$path")
         try { startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.android.chrome")) }
         catch (_: Exception) {
             try { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
@@ -387,6 +442,7 @@ class MainActivity : Activity() {
         }
     }
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt(STATE_SELECTED_SECTION, selectedSection)
         outState.putBoolean(STATE_AUTO_START_PENDING, autoStartPending)
         outState.putBoolean(STATE_NOTIFICATION_PERMISSION, notificationPermissionPending)
         super.onSaveInstanceState(outState)
@@ -403,6 +459,7 @@ class MainActivity : Activity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val STATE_SELECTED_SECTION = "selected_section"
         private const val STATE_AUTO_START_PENDING = "auto_start_pending"
         private const val STATE_NOTIFICATION_PERMISSION = "notification_permission_pending"
         private const val REQUEST_NOTIFICATIONS = 1

@@ -23,7 +23,8 @@ private class TestPageServer(private val port: Int, private val wsPort: Int, pri
                 newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Invalid Host")
             session.method != Method.GET ->
                 newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, MIME_PLAINTEXT, "GET only")
-            session.uri == "/" || session.uri == "/scanner-test.html" ->
+            session.uri in setOf("/", "/scanner-test.html", "/hardware-test.html",
+                "/camera-test.html", "/bluetooth-test.html", "/buttons-test.html") ->
                 newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html)
             else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
         }
