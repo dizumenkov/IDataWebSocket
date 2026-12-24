@@ -162,7 +162,7 @@ console.log('PASS: camera request, gesture link, inactive gate, other tab isolat
   ws.message({...key,keyName:'KEYCODE_F12',keyCode:142});
   assert.equal(p.get('buttonPressLog').textContent.split('\n')[0],'Нажата - "Функциональная кнопка F12"');
   assert.equal(ws.sent.length,n);assert.equal(p.records().length,0);
-  p.get('buttonsClear').onclick();assert.equal(p.get('buttonPressLog').textContent,'');p.setFocus(false);assert.equal(ws.sent.at(-1).buttons.function,'block');ws.message(key);assert.equal(p.get('buttonsLog').textContent,'');
+  p.get('buttonsClear').onclick();assert.equal(p.get('buttonPressLog').textContent,'Ожидание нажатия кнопки…');p.setFocus(false);assert.equal(ws.sent.at(-1).buttons.function,'block');ws.message(key);assert.equal(p.get('buttonsLog').textContent,'');
   p.setFocus(true);ws.message({type:'subscription',active:true,buttons:{function:'pass'}});
   p.get('buttonsProfile').value='off';p.get('buttonsApply').onclick();ws.message(key);
   assert.equal(p.get('buttonsLog').textContent,'');

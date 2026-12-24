@@ -10,39 +10,26 @@ import android.view.accessibility.AccessibilityEvent
 /** Explicitly enabled in Android Settings. Never reads node trees, text, or window content. */
 class ButtonAccessibilityService : AccessibilityService() {
     private val app get() = application as ScannerApplication
-    private var passwordFocused = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        passwordFocused = false
         ButtonDispatcher.setConnected(true)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) return
-        when (event.eventType) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                passwordFocused = event.isPassword
-            }
-            AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
-                // Only boolean metadata; never read text or node trees.
-                passwordFocused = event.isPassword
-            }
-        }
-    }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (!ButtonDispatcher.connected) return false
         val button = ButtonGroups.event(event) ?: return false
         val options = app.buttonOptions()
-        if (!options.enabled || passwordFocused) return false
+        if (!options.enabled) return false
         if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false ||
             getSystemService(PowerManager::class.java)?.isInteractive != true) return false
         // true only when the current lease permits block and WS accepted this event.
         return ButtonDispatcher.dispatch(button)
     }
 
-    override fun onInterrupt() { passwordFocused = true }
+    override fun onInterrupt() = Unit
     override fun onUnbind(intent: Intent?): Boolean {
         ButtonDispatcher.setConnected(false)
         return super.onUnbind(intent)

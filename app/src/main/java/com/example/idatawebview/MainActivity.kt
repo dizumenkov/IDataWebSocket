@@ -175,11 +175,11 @@ class MainActivity : Activity() {
         root = panels[4]
         label("Передаваемые кнопки", 20f)
         buttonPermissionStatus = label("")
-        label("Разрешайте только на доверенном устройстве. Локальный WebSocket без авторизации. Текст, цифры и защищённые системные клавиши не передаются.")
+        label("Разрешайте только на доверенном устройстве. Локальный WebSocket без авторизации. Цифры и буквы могут передаваться, включая ввод паролей. Внешнее приложение отвечает за профиль. Защищённые системные клавиши не передаются.")
         val buttons = app.buttonOptions()
         val buttonEnabled = CheckBox(this).apply { text = "Разрешить передачу кнопок"; isChecked = buttons.enabled; root.addView(this) }
         val profilePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; root.addView(this) }
-        val buttonNames = listOf("F1–F12", "Программируемые", "Навигация", "Подтверждение", "Триггеры сканирования (адаптер не настроен)", "Громкость")
+        val buttonNames = listOf("F1–F12", "Программируемые", "Навигация", "Подтверждение", "Триггеры сканирования (адаптер не настроен)", "Громкость", "Цифры 0–9", "Редактирование", "Буквы A–Z", "Модификаторы", "Символы")
         val modes = listOf("off", "pass", "block")
         val buttonRoot = root
         root = profilePanel

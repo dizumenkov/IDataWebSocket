@@ -1,8 +1,8 @@
 package com.example.idatawebview
 
-/** The protocol contains only allowlisted non-text key groups. No key history. */
+/** The protocol contains only allowlisted physical key groups. No key history. */
 internal object ButtonPolicy {
-    val groups = listOf("function", "programmable", "navigation", "confirmation", "scan", "volume")
+    val groups = listOf("function", "programmable", "navigation", "confirmation", "scan", "volume", "numeric", "editing", "alphabetic", "modifiers", "symbols")
     val off: Map<String, String> = groups.associateWith { "off" }
     val defaults: Map<String, String> = off + mapOf("function" to "pass", "programmable" to "pass")
     val modes = setOf("off", "pass", "block")

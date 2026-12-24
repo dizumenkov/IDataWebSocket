@@ -11,5 +11,11 @@ fun main() {
     check(ButtonPolicy.effective(ext, local.copy(enabled = false), true) == ButtonPolicy.off)
     check(ButtonPolicy.effective(ext, local, false) == ButtonPolicy.off)
     check(ButtonPolicy.effective(ext, local.copy(enabled = false).copy(enabled = true), true)["function"] == "block")
+    for (group in listOf("numeric", "editing", "alphabetic", "modifiers", "symbols")) {
+        check(ButtonPolicy.effective(ButtonRequest(), local, true)[group] == "off")
+        for (mode in ButtonPolicy.modes) {
+            check(ButtonPolicy.effective(ButtonRequest("explicit", mapOf(group to mode)), local, true)[group] == mode)
+        }
+    }
     println("PASS: button profile inheritance and precedence")
 }

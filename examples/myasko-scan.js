@@ -16,7 +16,7 @@ export function createMyaskoScanClient({
   let heartbeatMs = 2000, attempts = 0;
   let heartbeat = null, reconnect = null, handshake = null;
   let servicesQuerySupported = false, pendingServices = null;
-  const buttonGroups = ['function','programmable','navigation','confirmation','scan','volume'];
+  const buttonGroups = ['function','programmable','navigation','confirmation','scan','volume','numeric','editing','alphabetic','modifiers','symbols'];
   const buttonModes = ['off','pass','block'];
   const offButtons = () => Object.fromEntries(buttonGroups.map(group => [group, 'off']));
   let buttonsSupported = false, requestedButtons, effectiveButtons = offButtons();

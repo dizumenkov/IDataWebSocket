@@ -53,7 +53,7 @@ let retryTimer = null, readyTimer = null, heartbeatTimer = null, attempt = 0;
 let suspended = false, presenceSent = null, subscribed = false, tabCount = 0;
 const HEARTBEAT_MS = 2000;
 let servicesQuery = false, servicesId = null, servicesTimer = null;
-const buttonGroups = ['function','programmable','navigation','confirmation','scan','volume'];
+const buttonGroups = ['function','programmable','navigation','confirmation','scan','volume','numeric','editing','alphabetic','modifiers','symbols'];
 const buttonModes = ['off','pass','block'];
 let buttonsSupported = false, effectiveButtons = {}, buttonJournal = [], pressJournal = [], appliedButtons = true;
 function requestedButtons() {
@@ -70,7 +70,26 @@ function buttonsStatus() {
 function resetButtons() { buttonsSupported = false; effectiveButtons = {}; buttonsStatus(); }
 function buttonDescription(msg) {
   if (/^KEYCODE_F(?:[1-9]|1[0-2])$/.test(msg.keyName)) return 'Функциональная кнопка ' + msg.keyName.slice(8);
+  if (/^KEYCODE_(?:NUMPAD_)?[0-9]$/.test(msg.keyName)) return 'Цифра ' + msg.keyName.slice(-1);
+  if (/^KEYCODE_[A-Z]$/.test(msg.keyName)) return 'Буква ' + msg.keyName.slice(-1);
   const names = {
+    KEYCODE_DEL: 'Удаление символа (Backspace)', KEYCODE_FORWARD_DEL: 'Delete',
+    KEYCODE_FUNCTION: 'Fn', KEYCODE_SHIFT_LEFT: 'Shift (левый)', KEYCODE_SHIFT_RIGHT: 'Shift (правый)',
+    KEYCODE_ALT_LEFT: 'Alt (левый)', KEYCODE_ALT_RIGHT: 'Alt (правый)',
+    KEYCODE_CTRL_LEFT: 'Ctrl (левый)', KEYCODE_CTRL_RIGHT: 'Ctrl (правый)',
+    KEYCODE_META_LEFT: 'Meta (левый)', KEYCODE_META_RIGHT: 'Meta (правый)',
+    KEYCODE_CAPS_LOCK: 'Caps Lock', KEYCODE_NUM_LOCK: 'Num Lock',
+    KEYCODE_STAR: 'Звёздочка (*)', KEYCODE_POUND: 'Решётка (#)', KEYCODE_PLUS: 'Плюс (+)',
+    KEYCODE_MINUS: 'Минус (-)', KEYCODE_EQUALS: 'Равно (=)', KEYCODE_SPACE: 'Пробел',
+    KEYCODE_COMMA: 'Запятая', KEYCODE_PERIOD: 'Точка', KEYCODE_SLASH: 'Косая черта',
+    KEYCODE_BACKSLASH: 'Обратная косая черта', KEYCODE_SEMICOLON: 'Точка с запятой',
+    KEYCODE_APOSTROPHE: 'Апостроф', KEYCODE_GRAVE: 'Обратный апостроф',
+    KEYCODE_LEFT_BRACKET: 'Левая квадратная скобка', KEYCODE_RIGHT_BRACKET: 'Правая квадратная скобка',
+    KEYCODE_AT: 'Собака (@)', KEYCODE_NUMPAD_ENTER: 'Enter (цифровая клавиатура)',
+    KEYCODE_NUMPAD_DIVIDE: 'Деление (/)', KEYCODE_NUMPAD_MULTIPLY: 'Умножение (*)',
+    KEYCODE_NUMPAD_SUBTRACT: 'Минус (-)', KEYCODE_NUMPAD_ADD: 'Плюс (+)',
+    KEYCODE_NUMPAD_DOT: 'Точка', KEYCODE_NUMPAD_COMMA: 'Запятая', KEYCODE_NUMPAD_EQUALS: 'Равно (=)',
+    KEYCODE_NUMPAD_LEFT_PAREN: 'Левая круглая скобка', KEYCODE_NUMPAD_RIGHT_PAREN: 'Правая круглая скобка',
     KEYCODE_PROG_RED: 'Красная программируемая кнопка',
     KEYCODE_PROG_GREEN: 'Зелёная программируемая кнопка',
     KEYCODE_PROG_YELLOW: 'Жёлтая программируемая кнопка',
@@ -408,7 +427,7 @@ $('buttonsApply').onclick = () => {
     appliedButtons = next; effectiveButtons = {}; syncPresence(true);
   }
 };
-$('buttonsClear').onclick = () => { buttonJournal = []; pressJournal = []; $('buttonsLog').textContent = ''; $('buttonPressLog').textContent = ''; };
+$('buttonsClear').onclick = () => { buttonJournal = []; pressJournal = []; $('buttonsLog').textContent = ''; $('buttonPressLog').textContent = 'Ожидание нажатия кнопки…'; };
 $('servicesRefresh').onclick = requestServices;
 $('cameraRequest').onclick = startCamera;
 $('cameraCancel').onclick = () => sendCamera('camera_cancel');
