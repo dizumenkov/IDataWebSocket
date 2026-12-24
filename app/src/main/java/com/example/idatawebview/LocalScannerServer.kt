@@ -262,6 +262,7 @@ class LocalScannerServer(
                     .put("cameraAutoLaunch", camera && app.cameraAutoLaunchReady())
                     .put("buttons", app.buttonOptions().enabled && app.buttonsPermissionGranted() && app.hardwareKeyboard())
                     .put("buttonsPermissionGranted", app.buttonsPermissionGranted())
+                     .put("buttonsAccessibilityEnabled", app.buttonsAccessibilityEnabled())
                     .put("buttonsSource", if (app.buttonsPermissionGranted()) "accessibility" else "none")
                     .put("hardwareKeyboard", app.hardwareKeyboard()).toString())
             }

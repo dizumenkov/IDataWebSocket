@@ -158,7 +158,9 @@ function handleServices(msg) {
       (msg.cameraPermissionGranted ? 'ручное открытие' : 'требуется разрешение CAMERA'));
   const buttons = typeof msg.buttons !== 'boolean' ? '' :
     ' · Кнопки: ' + (msg.buttons ? 'доступны' : 'недоступны') +
-    ' · Accessibility: ' + (msg.buttonsPermissionGranted ? 'подключена' : 'нет') +
+    ' · Разрешение Accessibility: ' + (typeof msg.buttonsAccessibilityEnabled !== 'boolean' ? 'неизвестно' : msg.buttonsAccessibilityEnabled ? 'включено' : 'выключено') +
+    ' · Служба: ' + (msg.buttonsPermissionGranted ? 'подключена' : 'не подключена') +
+    (msg.buttonsAccessibilityEnabled === true && !msg.buttonsPermissionGranted ? ' · Выключите и включите службу в настройках Android; если не помогло, перезагрузите ТСД без force-stop.' : '') +
     ' · Физическая клавиатура: ' + (msg.hardwareKeyboard ? 'есть' : 'нет');
   const bluetooth = typeof msg.bluetoothScan !== 'boolean' ? 'Bluetooth-сканирование не реализовано или сервер не поддерживает это поле' :
     !msg.bluetoothScan ? 'Bluetooth недоступен' :

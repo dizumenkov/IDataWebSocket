@@ -25,7 +25,13 @@ class ScannerApplication : Application() {
     val queue by lazy { ScanQueue() }
     internal val cameraRequests = CameraRequests()
     internal fun buttonOptions() = prefs.buttonOptions()
+    // Legacy protocol field means actual connection, not the system setting.
     internal fun buttonsPermissionGranted() = ButtonDispatcher.connected
+    internal fun buttonsAccessibilityEnabled(): Boolean {
+        val component = android.content.ComponentName(this, ButtonAccessibilityService::class.java)
+        return Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            .orEmpty().split(':').any { android.content.ComponentName.unflattenFromString(it) == component }
+    }
     internal fun hardwareKeyboard() = ButtonGroups.hardwareKeyboard()
     internal fun attachButtonServer(server: LocalScannerServer) = ButtonDispatcher.attach(server)
     internal fun detachButtonServer(server: LocalScannerServer) = ButtonDispatcher.detach(server)

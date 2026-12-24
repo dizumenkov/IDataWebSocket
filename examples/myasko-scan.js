@@ -110,6 +110,7 @@ export function createMyaskoScanClient({
         pending.reject(new Error('invalid_services_response')); return;
       }
       Object.assign(values, { buttons, buttonsPermissionGranted, buttonsSource, hardwareKeyboard });
+      if (typeof m.buttonsAccessibilityEnabled === 'boolean') values.buttonsAccessibilityEnabled = m.buttonsAccessibilityEnabled;
     }
     pending.resolve(values);
   }

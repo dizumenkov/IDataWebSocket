@@ -11,7 +11,13 @@ import android.view.accessibility.AccessibilityEvent
 class ButtonAccessibilityService : AccessibilityService() {
     private val app get() = application as ScannerApplication
 
+    override fun onCreate() {
+        super.onCreate()
+        android.util.Log.i("MyaskoButtons", "onCreate")
+    }
+
     override fun onServiceConnected() {
+        android.util.Log.i("MyaskoButtons", "onServiceConnected")
         super.onServiceConnected()
         ButtonDispatcher.setConnected(true)
     }
@@ -29,12 +35,16 @@ class ButtonAccessibilityService : AccessibilityService() {
         return ButtonDispatcher.dispatch(button)
     }
 
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() {
+        android.util.Log.i("MyaskoButtons", "onInterrupt")
+    }
     override fun onUnbind(intent: Intent?): Boolean {
+        android.util.Log.i("MyaskoButtons", "onUnbind")
         ButtonDispatcher.setConnected(false)
         return super.onUnbind(intent)
     }
     override fun onDestroy() {
+        android.util.Log.i("MyaskoButtons", "onDestroy")
         ButtonDispatcher.setConnected(false)
         super.onDestroy()
     }

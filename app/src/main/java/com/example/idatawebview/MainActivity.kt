@@ -337,7 +337,11 @@ class MainActivity : Activity() {
             "off" -> "Отключено подписчиком"
             else -> "Нет активной подписки"
         }
-        buttonPermissionStatus.text = "Служба Android: " + (if (app.buttonsPermissionGranted()) "подключена" else "не подключена") +
+        val enabled = app.buttonsAccessibilityEnabled()
+        val connected = app.buttonsPermissionGranted()
+        buttonPermissionStatus.text = "Разрешение AccessibilityService: " + (if (enabled) "включено" else "выключено") +
+            "\nСлужба Android: " + (if (connected) "подключена" else "не подключена") +
+            (if (enabled && !connected) "\nРазрешение включено, но служба не подключена. Выключите и включите службу в специальных возможностях. Если не помогло, перезагрузите ТСД и запустите приложение вручную, без force-stop." else "") +
             "\nФизическая клавиатура: " + (if (app.hardwareKeyboard()) "обнаружена" else "не обнаружена") +
             "\nДействующий профиль: $source\n" + state.modes.entries.joinToString(" · ") { "${it.key}: ${it.value}" }
     }
