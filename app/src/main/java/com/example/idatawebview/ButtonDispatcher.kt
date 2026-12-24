@@ -8,5 +8,6 @@ internal object ButtonDispatcher {
     fun setConnected(value: Boolean) { connected = value }
     @Synchronized fun attach(value: LocalScannerServer) { server = value }
     @Synchronized fun detach(value: LocalScannerServer) { if (server === value) server = null }
+    fun profileState(): ButtonProfileState = server?.buttonProfileState() ?: ButtonProfileState()
     fun dispatch(event: ButtonEvent): Boolean = connected && server?.dispatchButton(event) == true
 }

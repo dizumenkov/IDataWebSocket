@@ -54,6 +54,11 @@ class LocalScannerServer(
         val modes: Map<String, String>)
     private val buttonLock = Any()
     private var buttonLease: ButtonLease? = null
+    internal fun buttonProfileState(): ButtonProfileState = synchronized(buttonLock) {
+        val lease = buttonLease ?: return@synchronized ButtonProfileState()
+        if (closed || !lease.conn.isOpen || recipient !== lease.conn || System.nanoTime() - lease.renewedAt >= leaseNanos) return@synchronized ButtonProfileState()
+        ButtonProfileState(when (lease.request.kind) { "explicit" -> "external"; "off" -> "off"; else -> "local" }, effectiveButtons(lease.request))
+    }
 
     private fun clearButtonLease() = synchronized(buttonLock) { buttonLease = null }
     private fun effectiveButtons(request: ButtonRequest): Map<String, String> =
@@ -91,8 +96,7 @@ class LocalScannerServer(
                 buttonLease = null
                 if (!subscription(conn, true, modes)) return
             }
-            buttonLease = if (modes.values.any { it != "off" })
-                ButtonLease(conn, state.renewedAt, state.buttonRequest, modes) else null
+            buttonLease = ButtonLease(conn, state.renewedAt, state.buttonRequest, modes)
         }
     }
 
@@ -256,10 +260,11 @@ class LocalScannerServer(
             "presence" -> {
                 val active = json.opt("active") as? Boolean
                 if (active == null) { conn.close(1008, "Boolean active required"); return }
-                val requested = parseButtonRequest(json.opt("buttons"))
+                // Omission retains this socket's profile, including across lease expiry and tab handoff.
+                val requested = if (json.opt("buttons") == null) state.buttonRequest else parseButtonRequest(json.opt("buttons"))
                 if (requested == null) { conn.close(1008, "Invalid buttons profile"); return }
                 if (conn === recipient) clearButtonLease()
-                val nextRequest = if (active) requested else ButtonRequest("off")
+                val nextRequest = requested
                 if (state.buttonRequest != nextRequest) state.advertisedButtons = null
                 state.buttonRequest = nextRequest
                 val now = System.nanoTime()

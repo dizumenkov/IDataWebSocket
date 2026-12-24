@@ -178,12 +178,12 @@ class MainActivity : Activity() {
         label("Разрешайте только на доверенном устройстве. Локальный WebSocket без авторизации. Текст, цифры и защищённые системные клавиши не передаются.")
         val buttons = app.buttonOptions()
         val buttonEnabled = CheckBox(this).apply { text = "Разрешить передачу кнопок"; isChecked = buttons.enabled; root.addView(this) }
-        val buttonAuto = CheckBox(this).apply { text = "Автоматическая подписка по локальному профилю"; isChecked = buttons.automatic; root.addView(this) }
-        val buttonBlock = CheckBox(this).apply { text = "Разрешить блокировку кнопок"; isChecked = buttons.allowBlock; root.addView(this) }
-        val packages = field("Разрешённые активные приложения (имена пакетов через запятую)", "com.android.chrome")
-        packages.setText(buttons.allowedPackages.sorted().joinToString(", "))
+        val profilePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; root.addView(this) }
         val buttonNames = listOf("F1–F12", "Программируемые", "Навигация", "Подтверждение", "Триггеры сканирования (адаптер не настроен)", "Громкость")
         val modes = listOf("off", "pass", "block")
+        val buttonRoot = root
+        root = profilePanel
+        label("Локальный профиль по умолчанию", 18f)
         val selectors = ButtonPolicy.groups.zip(buttonNames).associate { (group, name) ->
             label(name)
             val spinner = Spinner(this).apply {
@@ -195,33 +195,34 @@ class MainActivity : Activity() {
             }
             group to spinner
         }
-        button("Сохранить настройки кнопок") {
-            val allowed = packages.text.toString().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-            val packagePattern = Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+")
-            if (allowed.any { !packagePattern.matches(it) } || (buttonEnabled.isChecked && allowed.isEmpty())) {
-                Toast.makeText(this, "Укажите корректные имена пакетов приложений.", Toast.LENGTH_LONG).show()
-            } else {
-                val next = ButtonOptions(buttonEnabled.isChecked, buttonAuto.isChecked, buttonBlock.isChecked,
-                    selectors.mapValues { (group, spinner) ->
-                        if (group in ButtonPolicy.supported) modes[spinner.selectedItemPosition.coerceIn(0, 2)] else "off"
-                    }, allowed)
-                app.io.execute {
-                    try {
-                        app.prefs.saveButtonOptions(next)
-                        app.main.post { if (!destroyed) {
-                            renderButtonPermission()
-                            Toast.makeText(this, "Настройки кнопок сохранены.", Toast.LENGTH_SHORT).show()
-                        } }
-                    } catch (e: Exception) { app.reportError("Не удалось сохранить настройки кнопок.", e) }
-                }
+        profilePanel.visibility = if (buttons.enabled) View.VISIBLE else View.GONE
+        buttonEnabled.setOnCheckedChangeListener { _, checked ->
+            try {
+                app.prefs.setButtonsEnabled(checked)
+                profilePanel.visibility = if (checked) View.VISIBLE else View.GONE
+                renderButtonPermission()
+            } catch (e: Exception) {
+                app.reportError("Не удалось сохранить состояние кнопок.", e)
+                buttonEnabled.isChecked = app.buttonOptions().enabled
             }
+        }
+        button("Сохранить локальный профиль") {
+            val next = ButtonOptions(buttonEnabled.isChecked, selectors.mapValues { (group, spinner) ->
+                if (group in ButtonPolicy.supported) modes[spinner.selectedItemPosition.coerceIn(0, 2)] else "off"
+            })
+            try {
+                app.prefs.saveButtonOptions(next)
+                renderButtonPermission()
+                Toast.makeText(this, "Локальный профиль сохранён.", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) { app.reportError("Не удалось сохранить настройки кнопок.", e) }
         }
         button("Открыть специальные возможности Android") {
             app.startMinimize.cancel()
             try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             catch (_: RuntimeException) { Toast.makeText(this, "Откройте специальные возможности Android вручную.", Toast.LENGTH_LONG).show() }
         }
-        label("Включите службу «МясКо Scan — аппаратные кнопки» и вернитесь в разрешённое приложение. Поддержка нестандартных триггеров зависит от производителя ТСД.")
+        label("Внешний профиль переопределяет указанные группы до закрытия WebSocket. Неуказанные группы наследуются из локального профиля.")
+        root = buttonRoot
         testButton("Тест аппаратных кнопок в Chrome", "/buttons-test.html")
         setContentView(screen)
         showSection(savedInstanceState?.getInt(STATE_SELECTED_SECTION, 0) ?: 0)
@@ -266,9 +267,25 @@ class MainActivity : Activity() {
         renderButtonPermission()
     }
 
+    private val buttonStatusRefresh = object : Runnable {
+        override fun run() {
+            if (!resumed || destroyed) return
+            renderButtonPermission()
+            app.main.postDelayed(this, 1000)
+        }
+    }
+
     private fun renderButtonPermission() {
+        val state = ButtonDispatcher.profileState()
+        val source = if (!app.buttonOptions().enabled) "Передача выключена" else when (state.source) {
+            "external" -> "Внешний профиль"
+            "local" -> "Локальный профиль"
+            "off" -> "Отключено подписчиком"
+            else -> "Нет активной подписки"
+        }
         buttonPermissionStatus.text = "Служба Android: " + (if (app.buttonsPermissionGranted()) "подключена" else "не подключена") +
-            "\nФизическая клавиатура: " + (if (app.hardwareKeyboard()) "обнаружена" else "не обнаружена")
+            "\nФизическая клавиатура: " + (if (app.hardwareKeyboard()) "обнаружена" else "не обнаружена") +
+            "\nДействующий профиль: $source\n" + state.modes.entries.joinToString(" · ") { "${it.key}: ${it.value}" }
     }
 
     private fun renderCamera() {
@@ -423,6 +440,8 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        app.main.removeCallbacks(buttonStatusRefresh)
+        app.main.post(buttonStatusRefresh)
         renderCamera() // Refresh after returning from the overlay settings screen.
         renderButtonPermission()
         launchPending()
@@ -447,7 +466,7 @@ class MainActivity : Activity() {
         outState.putBoolean(STATE_NOTIFICATION_PERMISSION, notificationPermissionPending)
         super.onSaveInstanceState(outState)
     }
-    override fun onPause() { resumed = false; super.onPause() }
+    override fun onPause() { resumed = false; app.main.removeCallbacks(buttonStatusRefresh); super.onPause() }
     override fun onStop() {
         app.unobserve(observer)
         // Home/another app already hid the UI; don't hide on a later return.
