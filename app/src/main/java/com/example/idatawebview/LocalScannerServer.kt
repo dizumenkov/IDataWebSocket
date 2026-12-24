@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.ScheduledFuture
 
 /** The test page is served from the same device; no WebView or remote dependency. */
-private class TestPageServer(private val port: Int, private val wsPort: Int, private val html: String) :
+private class TestPageServer(private val port: Int, private val wsPort: Int, private val pages: Map<String, String>) :
     NanoHTTPD("127.0.0.1", port) {
     override fun serve(session: IHTTPSession): Response {
         val response = when {
@@ -23,16 +23,21 @@ private class TestPageServer(private val port: Int, private val wsPort: Int, pri
                 newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Invalid Host")
             session.method != Method.GET ->
                 newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, MIME_PLAINTEXT, "GET only")
-            session.uri in setOf("/", "/scanner-test.html", "/hardware-test.html",
-                "/camera-test.html", "/bluetooth-test.html", "/buttons-test.html") ->
-                newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html)
+            pages.containsKey(session.uri) -> {
+                val mime = when {
+                    session.uri.endsWith(".js") -> "application/javascript; charset=utf-8"
+                    session.uri.endsWith(".css") -> "text/css; charset=utf-8"
+                    else -> "text/html; charset=utf-8"
+                }
+                newFixedLengthResponse(Response.Status.OK, mime, pages.getValue(session.uri))
+            }
             else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
         }
         response.addHeader("Cache-Control", "no-store")
         response.addHeader("X-Content-Type-Options", "nosniff")
         response.addHeader("X-Frame-Options", "DENY")
         response.addHeader("Referrer-Policy", "no-referrer")
-        response.addHeader("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ws://127.0.0.1:$wsPort; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        response.addHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ws://127.0.0.1:$wsPort; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         return response
     }
 }
@@ -218,8 +223,11 @@ class LocalScannerServer(
         app.io.execute {
             if (closed) return@execute
             try {
-                val html = app.assets.open("scanner-test.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
-                http = TestPageServer(config.pagePort, config.port, html)
+                val pages = listOf("scanner-test.html", "hardware-test.html", "camera-test.html", "bluetooth-test.html",
+                    "buttons-test.html", "scanner-common.js", "scanner-common.css").associate { name ->
+                    "/$name" to app.assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                }
+                http = TestPageServer(config.pagePort, config.port, pages + ("/" to pages.getValue("/scanner-test.html")))
                 http!!.start(5000, true)
                 socket.setConnectionLostTimeout(20)
                 socket.setReuseAddr(true)

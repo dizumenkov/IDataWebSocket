@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const script = fs.readFileSync(path.join(__dirname, '../app/src/main/assets/scanner-test.html'), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
+const script = fs.readFileSync(path.join(__dirname, '../app/src/main/assets/scanner-common.js'), 'utf8');
 function page(initial = new Map(), port = '8766', local = true, visible = true, session = new Map(), pathname = '/scanner-test.html') {
   const elements = new Map(), listeners = {}, timers = new Map(), sockets = [];
   let nextTimer = 0, failStorage = false, focused = visible;
@@ -149,7 +149,7 @@ console.log('PASS: camera request, gesture link, inactive gate, other tab isolat
 {
   const p=page(), ws=p.start();
   ws.open(); ws.message({type:'ready',protocol:2,heartbeatMs:2000,leaseMs:8000,buttonsSubscription:true});
-  assert.deepEqual(ws.sent.at(-1),{type:'presence',active:true,buttons:false});
+  assert.deepEqual(ws.sent.at(-1),{type:'presence',active:true,buttons:true});
   p.get('buttonsProfile').value='custom';p.get('button_function').value='block';p.get('buttonsApply').onclick();
   assert.equal(ws.sent.at(-1).buttons.function,'block');
   ws.message({type:'subscription',active:true,buttons:{function:'pass'}});
@@ -203,7 +203,7 @@ console.log('PASS: camera request, gesture link, inactive gate, other tab isolat
   assert.equal(k.get('lastSection').hidden,true);
   assert.equal(k.get('historySection').hidden,true);
   assert.equal(k.get('cameraSection').hidden,true);
-  assert.deepEqual(kw.sent.at(-1),{type:'presence',active:true,buttons:false});
+  assert.deepEqual(kw.sent.at(-1),{type:'presence',active:true,buttons:true});
   k.get('buttonsProfile').value='local';k.get('buttonsApply').onclick();
   assert.equal(kw.sent.at(-1).buttons,true);
   kw.message({type:'subscription',active:true,buttons:{function:'pass'}});

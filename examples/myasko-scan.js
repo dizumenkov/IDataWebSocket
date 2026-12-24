@@ -27,10 +27,10 @@ export function createMyaskoScanClient({
           Object.entries(profile).some(([g, m]) => !buttonGroups.includes(g) || !buttonModes.includes(m))) {
         throw new TypeError('Invalid buttons profile');
       }
-      profile = Object.fromEntries(buttonGroups.map(g => [g, profile[g] ?? 'off']));
+      profile = Object.fromEntries(buttonGroups.filter(g => Object.hasOwn(profile, g)).map(g => [g, profile[g]]));
     }
     if (JSON.stringify(profile) === JSON.stringify(requestedButtons)) return;
-    requestedButtons = profile;
+    requestedButtons = profile === undefined ? true : profile;
     effectiveButtons = offButtons();
     if (buttonsSupported) syncPresence(true);
   }
@@ -202,7 +202,7 @@ export function createMyaskoScanClient({
     if (value !== sentPresence) { subscribed = false; effectiveButtons = offButtons(); }
     if (force || value !== sentPresence) {
       const message = { type: 'presence', active: value };
-      if (buttonsSupported && requestedButtons !== undefined) message.buttons = value ? requestedButtons : false;
+      if (buttonsSupported && requestedButtons !== undefined) message.buttons = requestedButtons;
       if (!send(ws, message)) return;
       sentPresence = value;
     }

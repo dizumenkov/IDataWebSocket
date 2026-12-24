@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>МясКо Scan · Bluetooth</title>
+<link rel="stylesheet" href="/scanner-common.css">
+</head>
+<body><main>
+<header><h1 id="pageTitle">МясКо Scan · Bluetooth</h1><p class="muted">Chrome Android · локальный драйвер сканера</p>
+<nav aria-label="Тестовые страницы"><a id="navHardware" href="/hardware-test.html">Аппаратный сканер</a><a id="navCamera" href="/camera-test.html">Камера</a><a id="navBluetooth" href="/bluetooth-test.html">Bluetooth</a><a id="navButtons" href="/buttons-test.html">Кнопки</a><a id="navAll" href="/scanner-test.html">Все тесты</a></nav></header>
+<section aria-labelledby="settings-title"><h2 id="settings-title">Подключение к Android-сервису</h2>
+<div id="status" class="status" data-state="idle" role="status">Не подключено</div>
+<label for="url">Адрес WebSocket</label><input id="url" type="url" value="ws://127.0.0.1:8765/scan" autocomplete="off" spellcheck="false">
+<div class="buttons"><button class="primary" id="connect">Подключиться</button><button id="disconnect" disabled>Отключиться</button></div>
+<details><summary>Описание</summary><p class="muted">Можно открыть несколько вкладок. Сканы получает только видимая страница с фокусом (не требуется фокус в поле ввода). Скрытая вкладка остаётся подключённой, но не получает сканы. При возвращении связь и подписка восстанавливаются автоматически. Авторизация не требуется.</p></details><details><summary>Особенности подписки</summary><p id="sourceNotice" class="muted" hidden></p></details><div id="notice" role="alert"></div>
+</section>
+<section aria-labelledby="services-title"><h2 id="services-title">Доступные способы сканирования</h2>
+<div class="status" id="servicesStatus" role="status">Нет связи с сервисом</div>
+<div class="buttons"><button id="servicesRefresh" disabled>Обновить доступность</button></div>
+<details><summary>Описание</summary><p class="muted">Аппаратный приём означает готовность BroadcastReceiver, а не обнаружение физического сканера. Камера может требовать разрешения и ручного открытия.</p></details></section>
+
+
+<section id="bluetoothSection" hidden><h2>Bluetooth Classic SPP</h2><p id="bluetoothStatus" class="status" role="status">Ожидание ответа сервиса. Bluetooth-сканирование ещё не реализовано в текущей версии.</p><details><summary>Описание</summary><p class="muted">Страница подготовлена для проверки Bluetooth-приёма. Она не сопрягает устройства, не открывает RFCOMM и не имитирует данные.</p></details></section>
+<section id="lastSection"><h2>Последний скан</h2><details><summary>Описание</summary><p class="muted">Новых сканов в этой вкладке: <strong id="tabCount">0</strong></p></details><div id="last">—</div><p class="muted" id="lastMeta">Ожидание данных от сканера</p><div class="buttons"><button id="copy" disabled>Копировать исходный код</button><button id="export" disabled>Экспорт JSON</button></div><details><summary>Описание</summary><p class="muted">Управляющие символы отображаются как &lt;GS&gt;, &lt;CR&gt;, &lt;LF&gt; и т. п.; исходный текст не изменяется.</p></details></section>
+<section id="historySection"><div class="headrow"><h2>Журнал <span id="count">0</span></h2><button id="clear">Очистить</button></div><details><summary>Описание журнала</summary><p id="historyDescription" class="muted">Общий журнал этого адреса: последние 500 записей сохраняются в localStorage. Скрытые вкладки не обновляют журнал по WebSocket. ACK отправляется только после сохранения. Одинаковые коды с разными ID — разные сканы.</p></details><ol id="history"></ol></section>
+</main>
+<script src="/scanner-common.js"></script>
+</body>
+</html>
