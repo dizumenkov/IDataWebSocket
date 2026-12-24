@@ -14,6 +14,7 @@ import android.widget.Spinner
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.view.KeyEvent
 import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -37,6 +38,43 @@ class MainActivity : Activity() {
     private lateinit var hardwareSave: Button
     private val diagnosticButtons = mutableListOf<Button>()
     private var selectedSection = 0
+    private lateinit var keyDiagnosticLog: TextView
+    private lateinit var keyDiagnosticStatus: TextView
+    private val keyDiagnosticRows = ArrayDeque<String>()
+
+    private fun stopKeyDiagnostic() {
+        KeyDiagnostic.active = false
+        if (::keyDiagnosticStatus.isInitialized) keyDiagnosticStatus.text = "Диагностика остановлена"
+    }
+
+    private fun renderKeyDiagnostic() {
+        keyDiagnosticLog.text = keyDiagnosticRows.joinToString("\n\n").ifEmpty { "Ожидание нажатия кнопки…" }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (KeyDiagnostic.active && resumed && selectedSection == 4 && hasWindowFocus()) {
+            val action = when (event.action) {
+                KeyEvent.ACTION_DOWN -> "down"
+                KeyEvent.ACTION_UP -> "up"
+                KeyEvent.ACTION_MULTIPLE -> "multiple"
+                else -> event.action.toString()
+            }
+            val unicode = event.unicodeChar
+            val symbol = if (unicode in 32..0x10FFFF && Character.isValidCodePoint(unicode) &&
+                !Character.isISOControl(unicode)) String(Character.toChars(unicode)) else "—"
+            val group = ButtonGroups.group(event.keyCode) ?: "unknown"
+            val device = event.device
+            keyDiagnosticRows.addFirst(
+                "${KeyEvent.keyCodeToString(event.keyCode)} · $action · $group\n" +
+                "KeyCode=${event.keyCode} ScanCode=${event.scanCode} Repeat=${event.repeatCount}\n" +
+                "MetaState=0x${event.metaState.toString(16)} UnicodeChar=0x${unicode.toUInt().toString(16)} ($symbol)\n" +
+                "DeviceId=${event.deviceId} Virtual=${device?.isVirtual} Source=0x${event.source.toString(16)}"
+            )
+            while (keyDiagnosticRows.size > 40) keyDiagnosticRows.removeLast()
+            renderKeyDiagnostic()
+        }
+        return super.dispatchKeyEvent(event)
+    }
     private lateinit var cameraPermissionStatus: TextView
     private lateinit var cameraGrant: Button
     private lateinit var overlayGrant: Button
@@ -85,6 +123,7 @@ class MainActivity : Activity() {
         }
         val tabButtons = mutableListOf<Button>()
         fun showSection(index: Int) {
+            if (index != 4) stopKeyDiagnostic()
             selectedSection = index.coerceIn(panels.indices)
             panels.forEachIndexed { i, panel -> panel.visibility = if (i == selectedSection) View.VISIBLE else View.GONE }
             tabButtons.forEachIndexed { i, tab ->
@@ -176,6 +215,21 @@ class MainActivity : Activity() {
         label("Передаваемые кнопки", 20f)
         buttonPermissionStatus = label("")
         label("Разрешайте только на доверенном устройстве. Локальный WebSocket без авторизации. Цифры и буквы могут передаваться, включая ввод паролей. Внешнее приложение отвечает за профиль. Защищённые системные клавиши не передаются.")
+        label("Диагностика физических клавиш", 18f)
+        label("Только на этом экране. Нажимайте тестовые клавиши, не вводите пароли. События не передаются в WebSocket и не блокируются диагностикой.")
+        keyDiagnosticStatus = label("Диагностика остановлена")
+        button("Начать диагностику") {
+            if (resumed && selectedSection == 4 && hasWindowFocus()) {
+                app.startMinimize.cancel()
+                keyDiagnosticRows.clear()
+                renderKeyDiagnostic()
+                KeyDiagnostic.active = true
+                keyDiagnosticStatus.text = "Диагностика активна"
+            }
+        }
+        button("Остановить диагностику") { stopKeyDiagnostic() }
+        button("Очистить журнал") { keyDiagnosticRows.clear(); renderKeyDiagnostic() }
+        keyDiagnosticLog = label("Ожидание нажатия кнопки…")
         val buttons = app.buttonOptions()
         val buttonEnabled = CheckBox(this).apply { text = "Разрешить передачу кнопок"; isChecked = buttons.enabled; root.addView(this) }
         val profilePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; root.addView(this) }
@@ -408,6 +462,7 @@ class MainActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) stopKeyDiagnostic()
         if (hasFocus) maybeMinimize()
     }
 
@@ -466,7 +521,7 @@ class MainActivity : Activity() {
         outState.putBoolean(STATE_NOTIFICATION_PERMISSION, notificationPermissionPending)
         super.onSaveInstanceState(outState)
     }
-    override fun onPause() { resumed = false; app.main.removeCallbacks(buttonStatusRefresh); super.onPause() }
+    override fun onPause() { stopKeyDiagnostic(); resumed = false; app.main.removeCallbacks(buttonStatusRefresh); super.onPause() }
     override fun onStop() {
         app.unobserve(observer)
         // Home/another app already hid the UI; don't hide on a later return.
@@ -474,7 +529,7 @@ class MainActivity : Activity() {
         if (!isChangingConfigurations && !notificationPermissionPending) app.startMinimize.cancel()
         super.onStop()
     }
-    override fun onDestroy() { destroyed = true; super.onDestroy() }
+    override fun onDestroy() { stopKeyDiagnostic(); keyDiagnosticRows.clear(); destroyed = true; super.onDestroy() }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {

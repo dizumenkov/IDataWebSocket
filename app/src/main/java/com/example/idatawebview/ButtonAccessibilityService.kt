@@ -19,7 +19,7 @@ class ButtonAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        if (!ButtonDispatcher.connected) return false
+        if (KeyDiagnostic.active || !ButtonDispatcher.connected) return false
         val button = ButtonGroups.event(event) ?: return false
         val options = app.buttonOptions()
         if (!options.enabled) return false
